@@ -1,0 +1,794 @@
+#include "mainwindow.h"
+
+#include "capture/videocapture.h"
+#include "composition/compositionview.h"
+#include "composition/overlayitem.h"
+#include "composition/textoverlayitem.h"
+#include "core/SettingsManager.h"
+#include "recording/recordingcontroller.h"
+#include "widgets/aboutdialog.h"
+#include "widgets/devicespanel.h"
+#include "widgets/layerspanel.h"
+#include "widgets/optionsdialog.h"
+#include "widgets/panel.h"
+#include "widgets/previewpanel.h"
+#include "widgets/propertiespanel.h"
+#include "widgets/recordingpanel.h"
+
+#include <QAction>
+#include <QCloseEvent>
+#include <QCoreApplication>
+#include <QDialog>
+#include <QDir>
+#include <QFileDialog>
+#include <QImage>
+#include <QInputDialog>
+#include <QKeySequence>
+#include <QLabel>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QSettings>
+#include <QSize>
+#include <QSplitter>
+#include <QStatusBar>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QWidget>
+
+MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
+{
+    setWindowTitle(QStringLiteral("V-ACTA"));
+    setMinimumSize(900, 600);
+    resize(1280, 800);
+
+    buildWorkspace();
+    buildMenuBar();
+    buildStatusBar();
+    applySettings();
+    restoreInterface();
+}
+
+MainWindow::~MainWindow() = default;
+
+// -----------------------------------------------------------------------------
+// Area de trabajo
+// -----------------------------------------------------------------------------
+
+void MainWindow::buildWorkspace()
+{
+    auto *central = new QWidget(this);
+    central->setObjectName(QStringLiteral("centralwidget"));
+
+    auto *centralLayout = new QVBoxLayout(central);
+    centralLayout->setContentsMargins(0, 0, 0, 0);
+    centralLayout->setSpacing(0);
+    setCentralWidget(central);
+
+    m_mainSplitter = new QSplitter(Qt::Vertical, central);
+    m_mainSplitter->setHandleWidth(1);
+
+    m_topSplitter = new QSplitter(Qt::Horizontal);
+    m_topSplitter->setHandleWidth(1);
+
+    m_rightSplitter = new QSplitter(Qt::Vertical);
+    m_rightSplitter->setHandleWidth(1);
+
+    m_devicesPanel = new DevicesPanel;
+    m_devicesPanel->setObjectName(QStringLiteral("DevicesPanel"));
+    m_devicesPanel->setMinimumWidth(240);
+    m_devicesPanel->setMinimumHeight(200);
+
+    m_previewPanel = new PreviewPanel;
+    m_previewPanel->setObjectName(QStringLiteral("PreviewPanel"));
+    m_previewPanel->setMinimumHeight(240);
+
+    m_propertiesPanel = new PropertiesPanel;
+    m_propertiesPanel->setObjectName(QStringLiteral("PropertiesPanel"));
+    m_propertiesPanel->setMinimumHeight(260);
+    m_rightSplitter->addWidget(m_propertiesPanel);
+
+    m_layersPanel = new LayersPanel;
+    m_layersPanel->setObjectName(QStringLiteral("LayersPanel"));
+    m_layersPanel->setMinimumHeight(220);
+    m_rightSplitter->addWidget(m_layersPanel);
+
+    m_topSplitter->addWidget(m_devicesPanel);
+    m_topSplitter->addWidget(m_previewPanel);
+    m_topSplitter->addWidget(m_rightSplitter);
+
+    m_recordingPanel = new RecordingPanel;
+    m_recordingPanel->setObjectName(QStringLiteral("RecordingPanel"));
+
+    m_recording = new RecordingController(m_previewPanel->composition(), this);
+
+    connect(m_recordingPanel, &RecordingPanel::recordRequested, this, [this]() {
+        if (!m_recording->isRecording()) {
+            m_statusState->setText(tr("Iniciando grabación…"));
+            m_recording->start();
+        }
+    });
+    connect(m_recordingPanel, &RecordingPanel::pauseRequested,
+            m_recording, &RecordingController::togglePause);
+    connect(m_recordingPanel, &RecordingPanel::stopRequested, this, [this]() {
+        if (m_recording->isRecording()) {
+            m_statusState->setText(tr("Finalizando grabación…"));
+            m_recording->stop();
+        }
+    });
+
+    connect(m_recording, &RecordingController::started, this, [this]() {
+        m_recordingPanel->setRecording(true);
+        m_recordingPanel->setElapsed(0);
+        m_statusState->setText(tr("Grabando"));
+        updateRecordingActions();
+    });
+    connect(m_recording, &RecordingController::paused, this, [this]() {
+        m_recordingPanel->setPaused(true);
+        m_statusState->setText(tr("En pausa"));
+        updateRecordingActions();
+    });
+    connect(m_recording, &RecordingController::resumed, this, [this]() {
+        m_recordingPanel->setPaused(false);
+        m_statusState->setText(tr("Grabando"));
+        updateRecordingActions();
+    });
+    connect(m_recording, &RecordingController::stopped, this, [this](const QString &path) {
+        m_recordingPanel->setRecording(false);
+        m_recordingPanel->setElapsed(0);
+        m_statusState->setText(tr("Grabación guardada"));
+        updateRecordingActions();
+        if (!m_closing)
+            m_recording->refreshAudioMonitor();
+        if (!m_closing) {
+            QMessageBox::information(
+                this, tr("Grabación finalizada"),
+                tr("Archivo guardado:\n%1").arg(QDir::toNativeSeparators(path)));
+        }
+    });
+    connect(m_recording, &RecordingController::errorOccurred, this, [this](const QString &message) {
+        m_recordingPanel->setRecording(false);
+        m_recordingPanel->setElapsed(0);
+        m_statusState->setText(tr("Error de grabación"));
+        updateRecordingActions();
+        if (!m_closing)
+            m_recording->refreshAudioMonitor();
+        if (!m_closing)
+            QMessageBox::warning(this, tr("Grabación"), message);
+    });
+    connect(m_recording, &RecordingController::elapsedChanged,
+            m_recordingPanel, &RecordingPanel::setElapsed);
+    connect(m_recording, &RecordingController::audioLevelsChanged,
+            m_recordingPanel, &RecordingPanel::setLevels);
+    connect(m_recording, &RecordingController::frameDropped, this, [this](qint64 total) {
+        m_statusState->setToolTip(tr("Fotogramas perdidos: %1").arg(total));
+    });
+
+    m_mainSplitter->addWidget(m_topSplitter);
+    m_mainSplitter->addWidget(m_recordingPanel);
+
+    centralLayout->addWidget(m_mainSplitter);
+
+    m_topSplitter->setStretchFactor(1, 1);
+    m_mainSplitter->setStretchFactor(0, 1);
+
+    m_rightSplitter->setSizes({360, 300});
+    m_topSplitter->setSizes({280, 720, 340});
+    m_mainSplitter->setSizes({640, 120});
+
+    m_propertiesPanel->setCompositionView(m_previewPanel->composition());
+    m_layersPanel->setCompositionView(m_previewPanel->composition());
+
+    connect(m_devicesPanel, &DevicesPanel::deviceSelected,
+            this, &MainWindow::onDeviceSelected);
+    connect(m_previewPanel->composition(), &CompositionView::textEditRequested,
+            this, &MainWindow::editTextLayer);
+    connect(m_previewPanel->composition(), &CompositionView::contextMenuRequested,
+            this, &MainWindow::showCompositionMenu);
+    connect(m_devicesPanel, &DevicesPanel::cameraToggleRequested,
+            this, [this]() {
+                setCameraMuted(!m_cameraMuted);
+            });
+
+    m_capture = new VideoCapture(this);
+
+    connect(m_capture, &VideoCapture::frameReady, this, [this](const QImage &image) {
+        if (m_cameraMuted)
+            return;
+        m_captureRetries = 0;
+        m_previewPanel->composition()->setVideoImage(image);
+    });
+    connect(m_capture, &VideoCapture::captureStarted, this, [this]() {
+        if (m_cameraMuted)
+            return;
+        if (!isRecordingNow()) {
+            m_statusState->setText(tr("Capturando"));
+            m_recordingPanel->setStateText(tr("Cámara activa"));
+        }
+    });
+    connect(m_capture, &VideoCapture::captureStopped, this, [this]() {
+        if (!isRecordingNow()) {
+            m_statusState->setText(m_cameraMuted ? tr("Cámara desactivada") : tr("Sin señal"));
+            m_recordingPanel->setStateText(m_cameraMuted ? tr("Cámara desactivada")
+                                                         : tr("Sin captura"));
+        }
+        m_previewPanel->composition()->clearVideo();
+        if (!m_cameraMuted)
+            m_previewPanel->composition()->setPlaceholder(tr("Sin señal de vídeo"));
+    });
+    connect(m_capture, &VideoCapture::errorOccurred, this, &MainWindow::handleCaptureError);
+    connect(m_capture, &VideoCapture::formatChanged, this, [this](const QSize &size, qreal fps) {
+        if (isRecordingNow())
+            return;
+        m_recordingPanel->setResolution(
+            QStringLiteral("%1 x %2").arg(size.width()).arg(size.height()));
+        m_recordingPanel->setFps(qRound(fps));
+        m_statusFps->setText(tr("FPS: %1").arg(qRound(fps)));
+    });
+}
+
+// -----------------------------------------------------------------------------
+// Menus
+// -----------------------------------------------------------------------------
+
+void MainWindow::buildMenuBar()
+{
+    auto *menubar = new QMenuBar(this);
+    menubar->setObjectName(QStringLiteral("menubar"));
+    setMenuBar(menubar);
+
+    // Archivo -----------------------------------------------------------------
+    QMenu *fileMenu = menubar->addMenu(tr("&Archivo"));
+
+    QAction *quitAction = fileMenu->addAction(tr("Salir"));
+    quitAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Q")));
+    quitAction->setMenuRole(QAction::QuitRole);
+    connect(quitAction, &QAction::triggered, this, &QWidget::close);
+
+    // Ver ---------------------------------------------------------------------
+    QMenu *viewMenu = menubar->addMenu(tr("&Ver"));
+
+    const auto addPanelAction = [this, viewMenu](const QString &text, Panel *panel) {
+        QAction *action = viewMenu->addAction(text);
+        action->setCheckable(true);
+        action->setChecked(true);
+        action->setProperty("panelName", panel->objectName());
+        connect(action, &QAction::toggled, panel, &QWidget::setVisible);
+        connect(panel, &Panel::closeRequested, action, [action]() {
+            action->setChecked(false);
+        });
+        m_panelActions.append(action);
+    };
+
+    addPanelAction(tr("Mostrar dispositivos"), m_devicesPanel);
+    addPanelAction(tr("Mostrar previsualización"), m_previewPanel);
+    addPanelAction(tr("Mostrar propiedades"), m_propertiesPanel);
+    addPanelAction(tr("Mostrar capas"), m_layersPanel);
+    addPanelAction(tr("Mostrar grabación"), m_recordingPanel);
+
+    viewMenu->addSeparator();
+    QAction *resetAction = viewMenu->addAction(tr("Restablecer interfaz"));
+    connect(resetAction, &QAction::triggered, this, &MainWindow::resetInterface);
+
+    // Dispositivos ------------------------------------------------------------
+    QMenu *devicesMenu = menubar->addMenu(tr("&Dispositivos"));
+
+    QAction *refreshDevices = devicesMenu->addAction(tr("Actualizar lista"));
+    connect(refreshDevices, &QAction::triggered, this, [this]() {
+        m_devicesPanel->refresh();
+    });
+
+    QAction *selectDevice = devicesMenu->addAction(tr("Seleccionar cámara..."));
+    connect(selectDevice, &QAction::triggered, this, [this]() {
+        showPanel(m_devicesPanel);
+        m_devicesPanel->focusList();
+    });
+
+    // Grabacion ---------------------------------------------------------------
+    QMenu *recordingMenu = menubar->addMenu(tr("&Grabación"));
+
+    m_startRecordingAction = recordingMenu->addAction(tr("Iniciar grabación"));
+    m_startRecordingAction->setShortcut(QKeySequence(QStringLiteral("F9")));
+    connect(m_startRecordingAction, &QAction::triggered, this, [this]() {
+        if (!m_recording->isRecording()) {
+            m_statusState->setText(tr("Iniciando grabación…"));
+            m_recording->start();
+        }
+    });
+
+    m_pauseRecordingAction = recordingMenu->addAction(tr("Pausar"));
+    m_pauseRecordingAction->setShortcut(QKeySequence(QStringLiteral("F10")));
+    connect(m_pauseRecordingAction, &QAction::triggered,
+            m_recording, &RecordingController::togglePause);
+
+    m_stopRecordingAction = recordingMenu->addAction(tr("Detener"));
+    m_stopRecordingAction->setShortcut(QKeySequence(QStringLiteral("F11")));
+    connect(m_stopRecordingAction, &QAction::triggered, this, [this]() {
+        if (m_recording->isRecording()) {
+            m_statusState->setText(tr("Finalizando grabación…"));
+            m_recording->stop();
+        }
+    });
+
+    // Composicion -------------------------------------------------------------
+    QMenu *compositionMenu = menubar->addMenu(tr("&Composición"));
+
+    QAction *addText = compositionMenu->addAction(tr("Añadir texto"));
+    connect(addText, &QAction::triggered, this, &MainWindow::addTextLayer);
+
+    QAction *addImage = compositionMenu->addAction(tr("Añadir imagen"));
+    connect(addImage, &QAction::triggered, this, &MainWindow::addImageLayer);
+
+    QAction *addClock = compositionMenu->addAction(tr("Añadir reloj"));
+    connect(addClock, &QAction::triggered, this, &MainWindow::addClockLayer);
+
+    compositionMenu->addSeparator();
+    QAction *duplicateLayer = compositionMenu->addAction(tr("Duplicar capa"));
+    connect(duplicateLayer, &QAction::triggered, this, [this]() {
+        m_previewPanel->composition()->duplicateSelected();
+    });
+
+    QAction *removeLayer = compositionMenu->addAction(tr("Eliminar capa"));
+    connect(removeLayer, &QAction::triggered, this, [this]() {
+        m_previewPanel->composition()->removeSelected();
+    });
+
+    QAction *centerLayer = compositionMenu->addAction(tr("Centrar capa en el lienzo"));
+    connect(centerLayer, &QAction::triggered, this, [this]() {
+        m_previewPanel->composition()->centerItem(
+            m_previewPanel->composition()->selectedItem());
+    });
+
+    // Opciones ----------------------------------------------------------------
+    QMenu *optionsMenu = menubar->addMenu(tr("&Opciones"));
+    QAction *optionsAction = optionsMenu->addAction(tr("Opciones..."));
+    connect(optionsAction, &QAction::triggered, this, &MainWindow::openOptions);
+
+    // Ayuda -------------------------------------------------------------------
+    QMenu *helpMenu = menubar->addMenu(tr("A&yuda"));
+    QAction *aboutAction = helpMenu->addAction(tr("Acerca de V-ACTA"));
+    connect(aboutAction, &QAction::triggered, this, [this]() {
+        AboutDialog dialog(this);
+        dialog.exec();
+    });
+
+    updateRecordingActions();
+}
+
+void MainWindow::showPanel(Panel *panel)
+{
+    if (!panel)
+        return;
+
+    for (QAction *action : m_panelActions) {
+        if (action->property("panelName").toString() == panel->objectName()) {
+            action->setChecked(true);
+            break;
+        }
+    }
+
+    panel->show();
+}
+
+// -----------------------------------------------------------------------------
+// Composicion
+// -----------------------------------------------------------------------------
+
+void MainWindow::addTextLayer()
+{
+    bool accepted = false;
+    const QString text = QInputDialog::getMultiLineText(
+        this, tr("Añadir texto"), tr("Contenido del texto:"),
+        tr("Texto"), &accepted);
+
+    if (!accepted)
+        return;
+
+    m_previewPanel->composition()->addText(text.trimmed().isEmpty() ? tr("Texto") : text);
+    m_previewPanel->composition()->setFocus();
+}
+
+void MainWindow::addImageLayer()
+{
+    const QString path = QFileDialog::getOpenFileName(
+        this, tr("Añadir imagen"), QString(),
+        tr("Imágenes (*.png *.jpg *.jpeg *.svg);;Todos los archivos (*.*)"));
+
+    if (path.isEmpty())
+        return;
+
+    QString error;
+    if (!m_previewPanel->composition()->addImage(path, &error))
+        QMessageBox::warning(this, tr("Añadir imagen"), error);
+
+    m_previewPanel->composition()->setFocus();
+}
+
+void MainWindow::addClockLayer()
+{
+    m_previewPanel->composition()->addClock();
+    m_previewPanel->composition()->setFocus();
+}
+
+void MainWindow::editTextLayer(TextOverlayItem *item)
+{
+    if (!item)
+        return;
+
+    bool accepted = false;
+    const QString text = QInputDialog::getMultiLineText(
+        this, tr("Editar texto"), tr("Contenido del texto:"), item->text(), &accepted);
+
+    if (!accepted)
+        return;
+
+    item->setText(text);
+    m_previewPanel->composition()->updateItem(item);
+    m_previewPanel->composition()->notifyItemChanged(item);
+}
+
+// -----------------------------------------------------------------------------
+// Configuracion y estado
+// -----------------------------------------------------------------------------
+
+void MainWindow::applySettings()
+{
+    const AppConfig &config = SettingsManager::instance().config();
+    const bool capturing = m_capture && m_capture->isActive() && !m_cameraMuted;
+    const bool recordingNow = isRecordingNow();
+    const bool recordingAvailable = RecordingController::isAvailable();
+
+    if (!capturing && !recordingNow) {
+        m_statusFps->setText(tr("FPS: %1").arg(config.recording.fps));
+        m_recordingPanel->setFps(config.recording.fps);
+        m_recordingPanel->setResolution(
+            config.recording.resolution == QLatin1String("original")
+                ? tr("Original")
+                : config.recording.resolution);
+    }
+
+    m_recordingPanel->setCaptureAvailable(recordingAvailable);
+
+    if (m_recording)
+        m_recording->refreshAudioMonitor();
+
+    const QString deviceName = m_devicesPanel->selectedDeviceName();
+    m_recordingPanel->setDeviceName(deviceName);
+    m_statusDevice->setText(deviceName.isEmpty()
+                                ? tr("Dispositivo: —")
+                                : tr("Dispositivo: %1").arg(deviceName));
+    if (!capturing && !recordingNow) {
+        if (!recordingAvailable)
+            m_statusState->setText(tr("FFmpeg no encontrado"));
+        else
+            m_statusState->setText(m_cameraMuted
+                                       ? tr("Cámara desactivada")
+                                       : deviceName.isEmpty() ? tr("Sin dispositivo")
+                                                              : tr("Listo"));
+    }
+
+    if (!m_cameraMuted && !deviceName.isEmpty())
+        QTimer::singleShot(0, this, &MainWindow::startCapture);
+
+    if (m_previewPanel)
+        m_previewPanel->composition()->refreshClocks();
+
+    updateRecordingActions();
+}
+
+void MainWindow::onDeviceSelected(const QString &id, const QString &name)
+{
+    Q_UNUSED(id)
+
+    m_captureRetries = 0;
+    m_recordingPanel->setDeviceName(name);
+    m_statusDevice->setText(tr("Dispositivo: %1").arg(name));
+
+    if (m_cameraMuted) {
+        if (!isRecordingNow())
+            m_statusState->setText(tr("Cámara desactivada"));
+        return;
+    }
+
+    if (m_capture->isActive() && m_devicesPanel->selectedDeviceId() == m_activeDeviceId) {
+        if (!isRecordingNow())
+            m_statusState->setText(tr("Capturando"));
+        return;
+    }
+
+    if (!isRecordingNow())
+        m_statusState->setText(tr("Iniciando cámara…"));
+    startCapture();
+}
+
+void MainWindow::startCapture()
+{
+    if (!m_capture || m_cameraMuted)
+        return;
+
+    const QString deviceId = m_devicesPanel->selectedDeviceId();
+    if (deviceId.isEmpty()) {
+        stopCapture();
+        return;
+    }
+
+    if (deviceId == m_activeDeviceId && m_capture->isActive())
+        return;
+
+    m_activeDeviceId = deviceId;
+
+    QString error;
+    if (!m_capture->start(deviceId, &error)) {
+        m_activeDeviceId.clear();
+        handleCaptureError(error);
+        return;
+    }
+
+    if (!isRecordingNow()) {
+        m_statusState->setText(tr("Iniciando cámara…"));
+        m_recordingPanel->setStateText(tr("Iniciando…"));
+    }
+}
+
+void MainWindow::stopCapture()
+{
+    if (m_capture)
+        m_capture->stop();
+
+    m_activeDeviceId.clear();
+
+    if (m_previewPanel) {
+        m_previewPanel->composition()->clearVideo();
+        m_previewPanel->composition()->setPlaceholder(
+            m_cameraMuted ? tr("Cámara desactivada") : tr("Sin señal de vídeo"));
+    }
+    if (!isRecordingNow()) {
+        if (m_recordingPanel) {
+            m_recordingPanel->setStateText(m_cameraMuted ? tr("Cámara desactivada")
+                                                         : tr("Sin captura"));
+        }
+        if (m_statusState) {
+            m_statusState->setText(m_cameraMuted ? tr("Cámara desactivada")
+                                                 : tr("Sin dispositivo"));
+        }
+    }
+}
+
+void MainWindow::handleCaptureError(const QString &message)
+{
+    if (!m_capture || m_cameraMuted)
+        return;
+
+    m_capture->stop();
+    m_activeDeviceId.clear();
+
+    if (m_captureRetries < 2) {
+        ++m_captureRetries;
+        if (!isRecordingNow()) {
+            m_statusState->setText(tr("Reconectando cámara…"));
+            m_recordingPanel->setStateText(tr("Reconectando…"));
+        }
+        QTimer::singleShot(1500, this, &MainWindow::startCapture);
+        return;
+    }
+
+    m_captureRetries = 0;
+    if (!isRecordingNow()) {
+        m_statusState->setText(tr("Error de captura"));
+        m_recordingPanel->setStateText(tr("Sin captura"));
+    }
+    m_previewPanel->composition()->clearVideo();
+    m_previewPanel->composition()->setPlaceholder(tr("Sin señal de vídeo"));
+
+    if (!isRecordingNow())
+        QMessageBox::warning(this, tr("Captura de vídeo"), message);
+}
+
+void MainWindow::setCameraMuted(bool muted)
+{
+    if (m_cameraMuted == muted)
+        return;
+
+    m_cameraMuted = muted;
+
+    if (m_devicesPanel)
+        m_devicesPanel->setCameraEnabled(!muted);
+
+    if (muted) {
+        if (m_previewPanel)
+            m_previewPanel->composition()->setVideoEnabled(false);
+        stopCapture();
+        if (m_previewPanel) {
+            m_previewPanel->composition()->clearVideo();
+            m_previewPanel->composition()->setPlaceholder(tr("Cámara desactivada"));
+        }
+        if (m_statusState && !isRecordingNow())
+            m_statusState->setText(tr("Cámara desactivada"));
+        if (m_recordingPanel && !isRecordingNow())
+            m_recordingPanel->setStateText(tr("Cámara desactivada"));
+    } else {
+        if (m_previewPanel) {
+            m_previewPanel->composition()->setVideoEnabled(true);
+            m_previewPanel->composition()->setPlaceholder(tr("Sin señal de vídeo"));
+        }
+        if (m_statusState && !isRecordingNow())
+            m_statusState->setText(tr("Listo"));
+        startCapture();
+    }
+}
+
+void MainWindow::showCompositionMenu(const QPoint &globalPosition)
+{
+    QMenu menu(this);
+
+    QAction *addText = menu.addAction(tr("Añadir texto"));
+    connect(addText, &QAction::triggered, this, &MainWindow::addTextLayer);
+
+    QAction *addImage = menu.addAction(tr("Añadir imagen"));
+    connect(addImage, &QAction::triggered, this, &MainWindow::addImageLayer);
+
+    QAction *addClock = menu.addAction(tr("Añadir reloj"));
+    connect(addClock, &QAction::triggered, this, &MainWindow::addClockLayer);
+
+    menu.addSeparator();
+
+    OverlayItem *selected = m_previewPanel->composition()->selectedItem();
+
+    QAction *center = menu.addAction(tr("Centrar en el lienzo"));
+    center->setEnabled(selected != nullptr);
+    connect(center, &QAction::triggered, this, [this, selected]() {
+        m_previewPanel->composition()->centerItem(selected);
+    });
+
+    QAction *duplicate = menu.addAction(tr("Duplicar capa"));
+    duplicate->setEnabled(selected != nullptr);
+    connect(duplicate, &QAction::triggered, this, [this]() {
+        m_previewPanel->composition()->duplicateSelected();
+    });
+
+    QAction *remove = menu.addAction(tr("Eliminar capa"));
+    remove->setEnabled(selected != nullptr && !selected->isLocked());
+    connect(remove, &QAction::triggered, this, [this]() {
+        m_previewPanel->composition()->removeSelected();
+    });
+
+    menu.exec(globalPosition);
+}
+
+bool MainWindow::isRecordingNow() const
+{
+    return m_recording && m_recording->isRecording();
+}
+
+void MainWindow::updateRecordingActions()
+{
+    if (!m_startRecordingAction || !m_pauseRecordingAction || !m_stopRecordingAction)
+        return;
+
+    const bool available = RecordingController::isAvailable();
+    const bool recording = isRecordingNow();
+    const bool paused = recording && m_recording->isPaused();
+
+    m_startRecordingAction->setEnabled(available && !recording);
+    m_pauseRecordingAction->setEnabled(recording);
+    m_pauseRecordingAction->setText(paused ? tr("Reanudar") : tr("Pausar"));
+    m_stopRecordingAction->setEnabled(recording);
+}
+
+void MainWindow::openOptions()
+{
+    OptionsDialog dialog(this);
+    if (dialog.exec() == QDialog::Accepted) {
+        applySettings();
+        if (!m_capture->isActive() && !isRecordingNow())
+            m_statusState->setText(tr("Opciones guardadas"));
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Barra de estado
+// -----------------------------------------------------------------------------
+
+void MainWindow::buildStatusBar()
+{
+    QStatusBar *bar = statusBar();
+    bar->setObjectName(QStringLiteral("statusbar"));
+
+    m_statusState = new QLabel(tr("Listo"));
+    m_statusFps = new QLabel(tr("FPS: —"));
+    m_statusDevice = new QLabel(tr("Dispositivo: —"));
+
+    bar->addWidget(m_statusState);
+    bar->addPermanentWidget(m_statusFps);
+    bar->addPermanentWidget(m_statusDevice);
+}
+
+// -----------------------------------------------------------------------------
+// Interfaz persistente (interface.ini)
+// -----------------------------------------------------------------------------
+
+void MainWindow::resetInterface()
+{
+    for (QAction *action : m_panelActions) {
+        if (action)
+            action->setChecked(true);
+    }
+
+    m_rightSplitter->setSizes({360, 300});
+    m_topSplitter->setSizes({280, 720, 340});
+    m_mainSplitter->setSizes({640, 120});
+}
+
+void MainWindow::saveInterface() const
+{
+    const QString file = QDir(QCoreApplication::applicationDirPath())
+                             .filePath(QStringLiteral("interface.ini"));
+    QSettings settings(file, QSettings::IniFormat);
+    settings.beginGroup(QStringLiteral("Interface"));
+    settings.setValue(QStringLiteral("geometry"), saveGeometry());
+    settings.setValue(QStringLiteral("mainSplitter"), m_mainSplitter->saveState());
+    settings.setValue(QStringLiteral("topSplitter"), m_topSplitter->saveState());
+    settings.setValue(QStringLiteral("rightSplitter"), m_rightSplitter->saveState());
+
+    const QList<Panel *> panels = {
+        m_devicesPanel, m_previewPanel, m_propertiesPanel, m_layersPanel, m_recordingPanel
+    };
+    for (Panel *panel : panels)
+        settings.setValue(QStringLiteral("visible/") + panel->objectName(), !panel->isHidden());
+
+    settings.endGroup();
+    settings.sync();
+}
+
+void MainWindow::restoreInterface()
+{
+    const QString file = QDir(QCoreApplication::applicationDirPath())
+                             .filePath(QStringLiteral("interface.ini"));
+    QSettings settings(file, QSettings::IniFormat);
+    settings.beginGroup(QStringLiteral("Interface"));
+
+    if (settings.contains(QStringLiteral("geometry")))
+        restoreGeometry(settings.value(QStringLiteral("geometry")).toByteArray());
+    if (settings.contains(QStringLiteral("mainSplitter")))
+        m_mainSplitter->restoreState(settings.value(QStringLiteral("mainSplitter")).toByteArray());
+    if (settings.contains(QStringLiteral("topSplitter")))
+        m_topSplitter->restoreState(settings.value(QStringLiteral("topSplitter")).toByteArray());
+    if (settings.contains(QStringLiteral("rightSplitter")))
+        m_rightSplitter->restoreState(settings.value(QStringLiteral("rightSplitter")).toByteArray());
+
+    for (QAction *action : m_panelActions) {
+        const QString key = QStringLiteral("visible/") + action->property("panelName").toString();
+        if (settings.contains(key))
+            action->setChecked(settings.value(key).toBool());
+    }
+
+    settings.endGroup();
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    if (isRecordingNow()) {
+        const QMessageBox::StandardButton answer = QMessageBox::question(
+            this, tr("Grabación en curso"),
+            tr("Se está grabando. ¿Detener la grabación y salir?"),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+
+        if (answer != QMessageBox::Yes) {
+            event->ignore();
+            return;
+        }
+
+        m_closing = true;
+        m_statusState->setText(tr("Finalizando grabación…"));
+        m_recording->stop();
+    }
+
+    if (m_capture)
+        m_capture->stop();
+
+    if (m_recording)
+        m_recording->stopAudioMonitor();
+
+    saveInterface();
+    QMainWindow::closeEvent(event);
+}

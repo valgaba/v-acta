@@ -1,0 +1,25 @@
+# Resultados de compilación
+/out/*
+!/out/bin/
+/out/bin/*
+!/out/bin/README.md
+
+# Distribución (ZIP y staging)
+/dist/
+
+# FFmpeg: se publica como asset de release, no en el repositorio
+/tools/ffmpeg.exe
+/tools/*.exe
+
+# Qt / qmake
+/build/
+/debug/
+/release/
+*.user
+Makefile*
+.qmake.stash
+.qmake.cache
+/obj/
+/moc/
+/rcc/
+/ui/

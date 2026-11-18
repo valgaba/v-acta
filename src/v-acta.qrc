@@ -1,0 +1,35 @@
+<RCC>
+    <qresource prefix="/">
+        <file>icons/v-acta.ico</file>
+        <file>icons/Close.svg</file>
+        <file>icons/Close-hover.svg</file>
+        <file>icons/Add.svg</file>
+        <file>icons/Remove.svg</file>
+        <file>icons/Save.svg</file>
+        <file>icons/Settings.svg</file>
+        <file>icons/Load.svg</file>
+        <file>icons/New.svg</file>
+        <file>icons/Play.svg</file>
+        <file>icons/Pause.svg</file>
+        <file>icons/Stop.svg</file>
+        <file>icons/rec.svg</file>
+        <file>icons/rec-blink.svg</file>
+        <file>icons/recon.svg</file>
+        <file>icons/Tools.svg</file>
+        <file>icons/list2.svg</file>
+        <file>icons/properties.svg</file>
+        <file>icons/folder.svg</file>
+        <file>icons/waveform.svg</file>
+        <file>icons/camera.svg</file>
+        <file>icons/camera-off.svg</file>
+        <file>icons/text.svg</file>
+        <file>icons/image.svg</file>
+        <file>icons/clock.svg</file>
+        <file>icons/layers.svg</file>
+        <file>icons/refresh.svg</file>
+        <file>icons/layer-up.svg</file>
+        <file>icons/layer-down.svg</file>
+        <file>icons/duplicate.svg</file>
+        <file>icons/trash.svg</file>
+    </qresource>
+</RCC>
