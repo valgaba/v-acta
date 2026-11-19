@@ -5,12 +5,14 @@
 #include "core/SettingsManager.h"
 
 #include <QAbstractItemView>
+#include <QAction>
 #include <QCameraDevice>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QMediaDevices>
+#include <QMenu>
 #include <QSignalBlocker>
 #include <QSize>
 #include <QVBoxLayout>
@@ -41,6 +43,15 @@ DevicesPanel::DevicesPanel(QWidget *parent) : Panel(tr("Dispositivos"), parent)
     m_cameraButton->setAccessibleName(m_cameraButton->toolTip());
     topRow->addWidget(m_cameraButton);
 
+    m_properties = new Button(this);
+    m_properties->SetIcon(QStringLiteral("Settings.svg"));
+    m_properties->setIconSize(QSize(16, 16));
+    m_properties->setFixedSize(26, 24);
+    m_properties->setToolTip(tr("Propiedades del dispositivo"));
+    m_properties->setAccessibleName(m_properties->toolTip());
+    m_properties->setEnabled(false);
+    topRow->addWidget(m_properties);
+
     m_refresh = new Button(this);
     m_refresh->SetIcon(QStringLiteral("refresh.svg"));
     m_refresh->setIconSize(QSize(16, 16));
@@ -56,6 +67,7 @@ DevicesPanel::DevicesPanel(QWidget *parent) : Panel(tr("Dispositivos"), parent)
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setIconSize(QSize(18, 18));
     m_list->setUniformItemSizes(false);
+    m_list->setContextMenuPolicy(Qt::CustomContextMenu);
     bodyLayout()->addWidget(m_list, 1);
 
     m_status = new Label(this);
@@ -65,9 +77,19 @@ DevicesPanel::DevicesPanel(QWidget *parent) : Panel(tr("Dispositivos"), parent)
 
     connect(m_refresh, &Button::clicked, this, &DevicesPanel::refresh);
     connect(m_cameraButton, &Button::clicked, this, &DevicesPanel::cameraToggleRequested);
+    connect(m_properties, &Button::clicked, this, &DevicesPanel::emitPropertiesForCurrent);
     connect(m_list, &QListWidget::currentItemChanged, this,
             [this](QListWidgetItem *current, QListWidgetItem *) {
                 handleCurrentItem(current);
+            });
+    connect(m_list, &QWidget::customContextMenuRequested,
+            this, &DevicesPanel::showContextMenu);
+    connect(m_list, &QListWidget::itemDoubleClicked, this,
+            [this](QListWidgetItem *item) {
+                if (!item)
+                    return;
+                m_list->setCurrentItem(item);
+                emitPropertiesForCurrent();
             });
 
     refresh();
@@ -113,6 +135,7 @@ void DevicesPanel::refresh()
     if (m_list->currentRow() < 0 && !cameras.isEmpty())
         m_list->setCurrentRow(0);
 
+    updateControls();
     emit deviceCountChanged(cameras.size());
 }
 
@@ -170,19 +193,62 @@ bool DevicesPanel::isCameraEnabled() const
     return m_cameraEnabled;
 }
 
-void DevicesPanel::handleCurrentItem(QListWidgetItem *current)
+void DevicesPanel::showContextMenu(const QPoint &position)
 {
-    if (!current)
+    QListWidgetItem *item = m_list->itemAt(position);
+    if (!item || item->data(Qt::UserRole).toString().isEmpty())
         return;
 
-    const QString id = current->data(Qt::UserRole).toString();
-    if (id.isEmpty())
+    m_list->setCurrentItem(item);
+
+    QMenu menu(this);
+    QAction *properties = menu.addAction(
+        QIcon(QStringLiteral(":/icons/Settings.svg")), tr("Propiedades…"));
+    properties->setEnabled(!selectedDeviceId().isEmpty());
+    menu.addSeparator();
+    QAction *refreshAction = menu.addAction(
+        QIcon(QStringLiteral(":/icons/refresh.svg")), tr("Actualizar dispositivos"));
+
+    QAction *chosen = menu.exec(m_list->viewport()->mapToGlobal(position));
+    if (chosen == properties)
+        emitPropertiesForCurrent();
+    else if (chosen == refreshAction)
+        refresh();
+}
+
+void DevicesPanel::emitPropertiesForCurrent()
+{
+    const QString devicePath = selectedDeviceId();
+    if (devicePath.isEmpty())
         return;
+
+    emit propertiesRequested(devicePath, selectedDeviceName());
+}
+
+void DevicesPanel::updateControls()
+{
+    if (m_properties)
+        m_properties->setEnabled(!selectedDeviceId().isEmpty());
+}
+
+void DevicesPanel::handleCurrentItem(QListWidgetItem *current)
+{
+    if (!current) {
+        updateControls();
+        return;
+    }
+
+    const QString id = current->data(Qt::UserRole).toString();
+    if (id.isEmpty()) {
+        updateControls();
+        return;
+    }
 
     AppConfig &config = SettingsManager::instance().config();
     config.video.deviceId = id;
     config.video.deviceName = current->text();
     SettingsManager::instance().save();
 
+    updateControls();
     emit deviceSelected(id, current->text());
 }

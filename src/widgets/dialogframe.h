@@ -7,6 +7,7 @@
 
 class QEvent;
 class QKeyEvent;
+class QLabel;
 class QVBoxLayout;
 class QWidget;
 class Frame;
@@ -23,6 +24,8 @@ public:
     explicit DialogFrame(const QString &title, QWidget *parent = nullptr);
     ~DialogFrame() override;
 
+    void setTitle(const QString &title);
+
 protected:
     QWidget *contentWidget() const;
     QVBoxLayout *contentLayout() const;
@@ -34,6 +37,7 @@ private:
     Frame *m_titleBar = nullptr;
     QWidget *m_content = nullptr;
     QVBoxLayout *m_contentLayout = nullptr;
+    QLabel *m_titleLabel = nullptr;
     QPoint m_dragOffset;
 };
 

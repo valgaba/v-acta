@@ -18,7 +18,7 @@ class PropertiesPanel;
 class RecordingPanel;
 class RecordingController;
 class TextOverlayItem;
-class VideoCapture;
+class VideoDeviceManager;
 
 /* Ventana principal de V-ACTA.
 
@@ -47,10 +47,12 @@ private:
     void restoreInterface();
     void showPanel(Panel *panel);
     void onDeviceSelected(const QString &id, const QString &name);
+    void openDeviceProperties(const QString &devicePath, const QString &name);
     void openOptions();
     void startCapture();
     void stopCapture();
     void handleCaptureError(const QString &message);
+    void updateRecordingBackendInfo();
     void addTextLayer();
     void addImageLayer();
     void addClockLayer();
@@ -77,7 +79,7 @@ private:
 
     QList<QAction *> m_panelActions;
 
-    VideoCapture *m_capture = nullptr;
+    VideoDeviceManager *m_capture = nullptr;
     QString m_activeDeviceId;
     int m_captureRetries = 0;
     bool m_cameraMuted = false;

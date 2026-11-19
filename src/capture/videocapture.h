@@ -2,6 +2,7 @@
 #define VIDEOCAPTURE_H
 
 #include <QImage>
+#include <QCameraFormat>
 #include <QObject>
 #include <QSize>
 #include <QString>
@@ -26,10 +27,13 @@ public:
     ~VideoCapture() override;
 
     bool start(const QString &deviceId, QString *error = nullptr);
+    bool startWithFormat(const QString &deviceId, const QCameraFormat &format,
+                         QString *error = nullptr);
     void stop();
     bool isActive() const;
 
     QString activeDeviceId() const;
+    QCameraFormat currentFormat() const;
 
 signals:
     void frameReady(const QImage &image);

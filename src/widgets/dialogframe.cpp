@@ -35,6 +35,7 @@ DialogFrame::DialogFrame(const QString &title, QWidget *parent) : QDialog(parent
     titleLabel->setObjectName(QStringLiteral("PanelTitle"));
     titleLabel->setText(title);
     titleLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_titleLabel = titleLabel;
     barLayout->addWidget(titleLabel);
     barLayout->addStretch(1);
 
@@ -59,6 +60,13 @@ DialogFrame::DialogFrame(const QString &title, QWidget *parent) : QDialog(parent
 }
 
 DialogFrame::~DialogFrame() = default;
+
+void DialogFrame::setTitle(const QString &title)
+{
+    setWindowTitle(title);
+    if (m_titleLabel)
+        m_titleLabel->setText(title);
+}
 
 QWidget *DialogFrame::contentWidget() const
 {

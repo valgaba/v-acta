@@ -49,7 +49,8 @@ v-acta/
 │   ├── recording/
 │   │   ├── ffmpegencoder.*   Codificación por proceso FFmpeg
 │   │   ├── audiorecorder.*   Captura de audio a WAV
-│   │   └── recordingcontroller.* Grabación, pausa y mezcla
+│   │   ├── recordingcontroller.* Grabación, pausa y mezcla
+│   │   └── recordingdiagnostics.* Registro técnico de la sesión
 │   ├── core/
 │   │   ├── ThemeLoader.*     Carga de v-acta.qss
 │   │   └── SettingsManager.* config.json (audio, vídeo, grabación)
@@ -99,6 +100,63 @@ Al ejecutarse se crean junto al ejecutable:
 
 - `config.json`: fuente de audio, cámara elegida y valores de grabación.
 - `interface.ini`: geometría, divisores y visibilidad de los paneles.
+
+## Propiedades del dispositivo
+
+La lista de cámaras permite abrir las propiedades de cada dispositivo con:
+
+- clic derecho → **Propiedades…**;
+- doble clic sobre el dispositivo;
+- botón de engranaje del panel.
+
+La ventana sigue una disposición inspirada en OBS: vista previa de la captura
+activa arriba, selector de dispositivo, formulario de resolución/FPS/formato y
+botones «Por defecto», «Aplicar», «Aceptar» y «Cancelar». La vista previa
+reutiliza los fotogramas de la captura existente; no abre una segunda cámara.
+
+La ventana muestra el `DevicePath` y la sección **Formato** con las
+resoluciones, formatos de píxel y rangos de FPS reales. Con DirectShow activo
+se usan los formatos nativos enumerados por `IAMStreamConfig`; si se usa Qt, se
+muestran los de `QCameraFormat`. No se generan opciones que la cámara no
+exponga.
+
+Con DirectShow activo también aparece el botón **Controles de imagen…**, que
+abre un formulario flotante con deslizadores verticales para brillo, contraste,
+saturación, exposición, enfoque, zoom y el resto de controles que el driver
+exponga. Se leen sus rangos, paso, valor actual y modo automático o manual; los
+no disponibles no se muestran. La página del fabricante queda pendiente.
+
+El desplegable de FPS ofrece las mismas opciones que OBS: **Emparejar con los
+FPS de salida**, **FPS máximos** y los valores concretos que admite la cámara.
+
+Al aplicar un formato se detiene la captura, se arranca de nuevo, se espera a
+que la cámara esté activa, se lee el formato efectivo y, si no coincide, se
+restaura el anterior. La configuración se guarda en `config.json` dentro de
+`videoDevices`, usando la ruta estable del dispositivo como clave.
+
+`VideoDeviceManager` intenta primero `DirectShowCaptureBackend` y, si el grafo
+no se puede crear o conectar, cae en `QtCaptureBackend`. Solo uno de los dos
+mantiene la cámara abierta. La ventana usa los formatos nativos y los controles
+DirectShow cuando están disponibles.
+
+## Diagnóstico
+
+Cada grabación genera un `.log` junto al vídeo con fotogramas debidos, enviados,
+duplicados y perdidos, tiempo de render, cola de FFmpeg, duración de audio,
+desfase inicial, CPU y RAM. La ventana final muestra la ruta del registro.
+
+La captura de audio se ejecuta en un hilo dedicado de alta prioridad, separada
+de la composición. El texto cachea su trazado para no reconstruirlo en cada
+fotograma; el reloj solo lo renueva cuando cambia el segundo.
+
+Herramientas independientes:
+
+- `tools/video-probe`: sonda DirectShow de solo lectura que exporta formatos y
+  controles a JSON. Instrucciones en `tools/video-probe/README.md`.
+- `tools/diagnostics/system-report.ps1`: informe del equipo (Windows, CPU, RAM,
+  GPU, cámaras y códecs de FFmpeg).
+- `tools/diagnostics/analyze-recording.ps1`: compara varios `.log` y resume
+  duración de vídeo/audio, deriva, tempo aplicado, FPS, drops, CPU y RAM.
 
 ## Dependencias y licencia
 

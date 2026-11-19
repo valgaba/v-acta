@@ -72,6 +72,29 @@ bool VideoCapture::start(const QString &deviceId, QString *error)
         return false;
     }
 
+    return startWithFormat(deviceId, chooseFormat(device), error);
+}
+
+bool VideoCapture::startWithFormat(const QString &deviceId, const QCameraFormat &format,
+                                   QString *error)
+{
+    release();
+
+    QCameraDevice device;
+    const QList<QCameraDevice> cameras = QMediaDevices::videoInputs();
+    for (const QCameraDevice &candidate : cameras) {
+        if (QString::fromUtf8(candidate.id()) == deviceId) {
+            device = candidate;
+            break;
+        }
+    }
+
+    if (device.isNull()) {
+        if (error)
+            *error = tr("No se encontró la cámara seleccionada.");
+        return false;
+    }
+
     m_deviceId = deviceId;
 
     m_camera = new QCamera(device, this);
@@ -81,9 +104,11 @@ bool VideoCapture::start(const QString &deviceId, QString *error)
     m_session->setCamera(m_camera);
     m_session->setVideoSink(m_sink);
 
-    const QCameraFormat format = chooseFormat(device);
-    if (!format.isNull())
-        m_camera->setCameraFormat(format);
+    QCameraFormat selected = format;
+    if (selected.isNull() || !device.videoFormats().contains(selected))
+        selected = chooseFormat(device);
+    if (!selected.isNull())
+        m_camera->setCameraFormat(selected);
 
     connect(m_sink, &QVideoSink::videoFrameChanged, this, &VideoCapture::handleFrame);
 
@@ -108,10 +133,10 @@ bool VideoCapture::start(const QString &deviceId, QString *error)
 
     connect(m_camera, &QCamera::activeChanged, this, [this](bool active) {
         if (active) {
-            emit captureStarted();
             const QCameraFormat current = m_camera->cameraFormat();
             if (!current.isNull())
                 emit formatChanged(current.resolution(), current.maxFrameRate());
+            emit captureStarted();
         } else if (!m_stopping) {
             emit captureStopped();
         }
@@ -135,6 +160,11 @@ bool VideoCapture::isActive() const
 QString VideoCapture::activeDeviceId() const
 {
     return m_deviceId;
+}
+
+QCameraFormat VideoCapture::currentFormat() const
+{
+    return m_camera ? m_camera->cameraFormat() : QCameraFormat();
 }
 
 void VideoCapture::handleFrame(const QVideoFrame &frame)

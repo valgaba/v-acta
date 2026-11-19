@@ -5,8 +5,6 @@
 
 namespace {
 
-constexpr qint64 kMaxQueuedBytes = 32 * 1024 * 1024;
-
 QString qualityCrf(const QString &quality)
 {
     if (quality == QLatin1String("alta"))
@@ -49,6 +47,9 @@ bool FfmpegEncoder::start(const QString &ffmpegPath, const QString &outputPath,
     m_size = size;
     m_fps = qMax(1, fps);
     m_dropped = 0;
+    m_backpressureWaits = 0;
+    m_convertedFrame = QImage();
+    m_convertedKey = 0;
 
     m_process = new QProcess(this);
     m_process->setProgram(ffmpegPath);
@@ -72,17 +73,29 @@ bool FfmpegEncoder::writeFrame(const QImage &image)
     if (!m_process || m_process->state() != QProcess::Running)
         return false;
 
-    if (m_process->bytesToWrite() > kMaxQueuedBytes) {
-        ++m_dropped;
-        emit frameDropped(m_dropped);
-        return false;
+    // No se descartan fotogramas en silencio: si el proceso va retrasado se
+    // espera un poco a que consuma la cola. El ritmo real lo controla
+    // RecordingController duplicando el ultimo fotograma.
+    if (m_process->bytesToWrite() > 32 * 1024 * 1024) {
+        ++m_backpressureWaits;
+        m_process->waitForBytesWritten(20);
     }
 
-    QImage frame = image;
-    if (frame.size() != m_size)
-        frame = frame.scaled(m_size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    if (frame.format() != QImage::Format_ARGB32)
-        frame = frame.convertToFormat(QImage::Format_ARGB32);
+    QImage frame;
+    if (m_convertedKey != image.cacheKey()
+        || m_convertedFrame.size() != m_size
+        || m_convertedFrame.isNull()) {
+        frame = image;
+        if (frame.size() != m_size)
+            frame = frame.scaled(m_size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        if (frame.format() != QImage::Format_ARGB32)
+            frame = frame.convertToFormat(QImage::Format_ARGB32);
+
+        m_convertedFrame = frame;
+        m_convertedKey = image.cacheKey();
+    } else {
+        frame = m_convertedFrame;
+    }
 
     const int lineBytes = m_size.width() * 4;
 
@@ -154,6 +167,16 @@ bool FfmpegEncoder::isRunning() const
 qint64 FfmpegEncoder::droppedFrames() const
 {
     return m_dropped;
+}
+
+qint64 FfmpegEncoder::bytesToWrite() const
+{
+    return m_process ? m_process->bytesToWrite() : 0;
+}
+
+qint64 FfmpegEncoder::backpressureWaits() const
+{
+    return m_backpressureWaits;
 }
 
 QStringList FfmpegEncoder::buildArguments(const QString &outputPath, const QSize &size,

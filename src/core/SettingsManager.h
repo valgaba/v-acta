@@ -1,6 +1,7 @@
 #ifndef SETTINGSMANAGER_H
 #define SETTINGSMANAGER_H
 
+#include <QMap>
 #include <QString>
 
 /* Configuracion persistente de V-ACTA (config.json junto al ejecutable).
@@ -27,6 +28,26 @@ struct VideoConfig
     QString deviceName;
 };
 
+struct VideoFormatConfig
+{
+    int width = 0;
+    int height = 0;
+    double fps = 0.0;
+    QString pixelFormat;
+
+    bool isValid() const
+    {
+        return width > 0 && height > 0 && fps > 0.0;
+    }
+};
+
+struct VideoDeviceConfig
+{
+    QString devicePath;
+    QString name;
+    VideoFormatConfig format;
+};
+
 struct RecordingConfig
 {
     QString format = QStringLiteral("mp4");
@@ -43,6 +64,7 @@ struct AppConfig
     AudioConfig audio;
     VideoConfig video;
     RecordingConfig recording;
+    QMap<QString, VideoDeviceConfig> videoDevices;
 };
 class SettingsManager
 {

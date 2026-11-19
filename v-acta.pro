@@ -40,6 +40,11 @@ SOURCES += \
     src/main.cpp \
     src/mainwindow.cpp \
     src/capture/videocapture.cpp \
+    src/capture/videodevicepropertiesservice.cpp \
+    src/capture/videodevicesettingsstore.cpp \
+    src/capture/qtcapturebackend.cpp \
+    src/capture/directshowcapturebackend.cpp \
+    src/capture/videodevicemanager.cpp \
     src/composition/overlayitem.cpp \
     src/composition/textoverlayitem.cpp \
     src/composition/imageoverlayitem.cpp \
@@ -50,6 +55,7 @@ SOURCES += \
     src/recording/ffmpegencoder.cpp \
     src/recording/audiorecorder.cpp \
     src/recording/recordingcontroller.cpp \
+    src/recording/recordingdiagnostics.cpp \
     src/widgets/frame.cpp \
     src/widgets/button.cpp \
     src/widgets/label.cpp \
@@ -63,11 +69,20 @@ SOURCES += \
     src/widgets/propertiespanel.cpp \
     src/widgets/levelmeter.cpp \
     src/widgets/vumeter.cpp \
-    src/widgets/recordingpanel.cpp
+    src/widgets/recordingpanel.cpp \
+    src/widgets/videodevicepropertiesdialog.cpp \
+    src/widgets/videodevicecontrolsdialog.cpp
 
 HEADERS += \
     src/mainwindow.h \
     src/capture/videocapture.h \
+    src/capture/videodeviceinfo.h \
+    src/capture/videodevicepropertiesservice.h \
+    src/capture/videodevicesettingsstore.h \
+    src/capture/ivideocapturebackend.h \
+    src/capture/qtcapturebackend.h \
+    src/capture/directshowcapturebackend.h \
+    src/capture/videodevicemanager.h \
     src/composition/overlayitem.h \
     src/composition/textoverlayitem.h \
     src/composition/imageoverlayitem.h \
@@ -78,6 +93,7 @@ HEADERS += \
     src/recording/ffmpegencoder.h \
     src/recording/audiorecorder.h \
     src/recording/recordingcontroller.h \
+    src/recording/recordingdiagnostics.h \
     src/widgets/frame.h \
     src/widgets/button.h \
     src/widgets/label.h \
@@ -91,12 +107,16 @@ HEADERS += \
     src/widgets/propertiespanel.h \
     src/widgets/levelmeter.h \
     src/widgets/vumeter.h \
-    src/widgets/recordingpanel.h
+    src/widgets/recordingpanel.h \
+    src/widgets/videodevicepropertiesdialog.h \
+    src/widgets/videodevicecontrolsdialog.h
 
 RESOURCES += \
     src/v-acta.qrc
 
 win32:RC_FILE = v-acta.rc
+
+win32:LIBS += -lpsapi -lstrmiids -lquartz -lole32 -loleaut32 -luuid
 
 # -----------------------------------------------------------------------------
 # Recursos de ejecucion

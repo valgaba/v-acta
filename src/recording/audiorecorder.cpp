@@ -4,6 +4,7 @@
 #include <QAudioDevice>
 #include <QAudioSource>
 #include <QDataStream>
+#include <QDateTime>
 #include <QIODevice>
 #include <QMediaDevices>
 #include <QtGlobal>
@@ -104,6 +105,12 @@ bool AudioRecorder::startMonitor(const QString &deviceId, int sampleRate, int ch
     }
 
     connect(m_io, &QIODevice::readyRead, this, &AudioRecorder::readData);
+    connect(m_source, &QAudioSource::stateChanged, this, [this](QAudio::State state) {
+        if (!m_monitoring || !m_source)
+            return;
+        if (state == QAudio::StoppedState && m_source->error() != QAudio::NoError)
+            emit errorOccurred(tr("La captura de audio se detuvo por un error del dispositivo."));
+    });
     m_monitoring = true;
     emit levelsChanged(-120.0f, -120.0f);
     return true;
@@ -147,6 +154,11 @@ bool AudioRecorder::startRecording(const QString &wavPath, QString *error)
     m_dataBytes = 0;
     m_paused = false;
 
+    // La fuente ya estaba monitorizando: se descarta el audio anterior al
+    // inicio para no escribir en el WAV muestras previas a la grabacion.
+    if (m_io)
+        m_io->readAll();
+
     m_file.setFileName(wavPath);
     if (!m_file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         if (error)
@@ -163,6 +175,12 @@ void AudioRecorder::stopRecording()
 {
     if (!m_recording)
         return;
+
+    // Drenar el ultimo bloque pendiente antes de cerrar el WAV.
+    if (m_io) {
+        while (m_io->bytesAvailable() > 0)
+            readData();
+    }
 
     m_recording = false;
     m_paused = false;
@@ -193,12 +211,45 @@ void AudioRecorder::setVolume(int volume)
 
 bool AudioRecorder::hasData() const
 {
-    return m_dataBytes > 0;
+    return m_dataBytes.load() > 0;
 }
 
 qint64 AudioRecorder::dataBytes() const
 {
-    return m_dataBytes;
+    return m_dataBytes.load();
+}
+
+qint64 AudioRecorder::durationMs() const
+{
+    const int channelCount = qMax(1, m_format.channelCount());
+    const int bytesPerSample = m_format.sampleFormat() == QAudioFormat::Float ? 4 : 2;
+    const int blockAlign = channelCount * bytesPerSample;
+    const int rate = m_format.sampleRate();
+
+    if (blockAlign <= 0 || rate <= 0)
+        return 0;
+
+    return (m_dataBytes.load() * 1000)
+        / (static_cast<qint64>(blockAlign) * rate);
+}
+
+int AudioRecorder::sampleRate() const
+{
+    return m_format.sampleRate();
+}
+
+int AudioRecorder::channels() const
+{
+    return m_format.channelCount();
+}
+
+QString AudioRecorder::sampleFormatName() const
+{
+    if (m_format.sampleFormat() == QAudioFormat::Float)
+        return QStringLiteral("float32");
+    if (m_format.sampleFormat() == QAudioFormat::Int16)
+        return QStringLiteral("int16");
+    return QStringLiteral("desconocido");
 }
 
 void AudioRecorder::readData()
@@ -257,7 +308,10 @@ void AudioRecorder::readData()
         return;
     }
 
-    m_dataBytes += data.size();
+    if (m_dataBytes.load() == 0)
+        emit firstSampleWritten(QDateTime::currentMSecsSinceEpoch());
+
+    m_dataBytes.fetch_add(data.size());
 }
 
 void AudioRecorder::applyVolume(QByteArray &data) const
@@ -315,7 +369,7 @@ void AudioRecorder::finalize()
     if (!m_file.isOpen())
         return;
 
-    const quint32 dataSize = static_cast<quint32>(m_dataBytes);
+    const quint32 dataSize = static_cast<quint32>(m_dataBytes.load());
 
     QDataStream stream(&m_file);
     stream.setByteOrder(QDataStream::LittleEndian);

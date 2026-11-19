@@ -237,6 +237,50 @@ QPainterPath TextOverlayItem::buildPath(const QFont &font) const
     return path;
 }
 
+const QPainterPath &TextOverlayItem::cachedPath() const
+{
+    const QFont font = buildFont();
+
+    if (m_pathCacheValid
+        && m_cachedText == m_text
+        && m_cachedFont == font
+        && m_cachedRect == m_rect
+        && m_cachedAlignment == m_alignment) {
+        return m_cachedPath;
+    }
+
+    m_cachedPath = buildPath(font);
+    m_cachedText = m_text;
+    m_cachedFont = font;
+    m_cachedRect = m_rect;
+    m_cachedAlignment = m_alignment;
+    m_pathCacheValid = true;
+    m_outlineCacheValid = false;
+
+    return m_cachedPath;
+}
+
+const QPainterPath &TextOverlayItem::cachedOutlinePath() const
+{
+    const QPainterPath &path = cachedPath();
+
+    if (m_outlineWidth <= 0) {
+        m_outlineCacheValid = false;
+        return m_cachedOutlinePath;
+    }
+
+    if (m_outlineCacheValid && m_cachedOutlineWidth == m_outlineWidth)
+        return m_cachedOutlinePath;
+
+    QPainterPathStroker stroker;
+    stroker.setWidth(m_outlineWidth);
+    m_cachedOutlinePath = stroker.createStroke(path);
+    m_cachedOutlineWidth = m_outlineWidth;
+    m_outlineCacheValid = true;
+
+    return m_cachedOutlinePath;
+}
+
 void TextOverlayItem::paint(QPainter *painter) const
 {
     beginPaint(painter);
@@ -244,17 +288,17 @@ void TextOverlayItem::paint(QPainter *painter) const
     if (m_backgroundEnabled)
         painter->fillRect(m_rect, m_backgroundColor);
 
-    const QFont font = buildFont();
-    const QPainterPath path = buildPath(font);
+    const QPainterPath &path = cachedPath();
 
-    if (m_shadowEnabled)
-        painter->fillPath(path.translated(m_shadowOffset), m_shadowColor);
-
-    if (m_outlineWidth > 0) {
-        QPainterPathStroker stroker;
-        stroker.setWidth(m_outlineWidth);
-        painter->fillPath(stroker.createStroke(path), m_outlineColor);
+    if (m_shadowEnabled) {
+        painter->save();
+        painter->translate(m_shadowOffset);
+        painter->fillPath(path, m_shadowColor);
+        painter->restore();
     }
+
+    if (m_outlineWidth > 0)
+        painter->fillPath(cachedOutlinePath(), m_outlineColor);
 
     painter->fillPath(path, m_textColor);
 

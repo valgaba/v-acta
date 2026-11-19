@@ -6,6 +6,8 @@
 #include <QObject>
 #include <QString>
 
+#include <atomic>
+
 class QAudioSource;
 class QIODevice;
 
@@ -40,10 +42,15 @@ public:
 
     bool hasData() const;
     qint64 dataBytes() const;
+    qint64 durationMs() const;
+    int sampleRate() const;
+    int channels() const;
+    QString sampleFormatName() const;
 
 signals:
     void errorOccurred(const QString &message);
     void levelsChanged(float leftDb, float rightDb);
+    void firstSampleWritten(qint64 epochMs);
 
 private:
     void readData();
@@ -55,7 +62,7 @@ private:
     QIODevice *m_io = nullptr;
     QFile m_file;
     QAudioFormat m_format;
-    qint64 m_dataBytes = 0;
+    std::atomic<qint64> m_dataBytes{0};
     int m_volume = 100;
     bool m_monitoring = false;
     bool m_recording = false;

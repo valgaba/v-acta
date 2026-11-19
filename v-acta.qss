@@ -584,6 +584,58 @@ QScrollArea#PropertiesScroll QWidget#qt_scrollarea_viewport {
     background-color: #181e2c;
 }
 
+QDialog#VideoDevicePropertiesDialog {
+    background-color: #181e2c;
+}
+
+QDialog#VideoDevicePropertiesDialog QLabel {
+    color: #8a8d96;
+    background: transparent;
+    border: none;
+}
+
+QScrollArea#DevicePropertiesScroll {
+    background: transparent;
+    border: none;
+}
+
+QScrollArea#DevicePropertiesScroll QWidget#qt_scrollarea_viewport {
+    background: transparent;
+}
+
+QWidget#DevicePropertiesForm {
+    background: transparent;
+}
+
+QDialog#VideoDeviceControlsDialog {
+    background-color: #181e2c;
+}
+
+QDialog#VideoDeviceControlsDialog QLabel {
+    color: #8a8d96;
+    background: transparent;
+    border: none;
+}
+
+QScrollArea#DeviceControlsScroll {
+    background: transparent;
+    border: none;
+}
+
+QScrollArea#DeviceControlsScroll QWidget#qt_scrollarea_viewport {
+    background: transparent;
+}
+
+QWidget#DeviceControlsForm {
+    background: transparent;
+}
+
+QLabel#ControlValue {
+    color: #80a4ae;
+    font-weight: bold;
+    font-size: 16px;
+}
+
 QWidget#PropertiesContent {
     background-color: #181e2c;
 }

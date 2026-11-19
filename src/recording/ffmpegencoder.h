@@ -13,8 +13,7 @@ class QProcess;
 
    Recibe fotogramas ya compuestos por CompositionView, los convierte a BGRA y
    los escribe en la entrada estandar de FFmpeg como rawvideo. El proceso se
-   ejecuta de forma asincrona; solo se descartan fotogramas si la tuberia se
-   satura. */
+   ejecuta de forma asincrona. */
 
 class FfmpegEncoder : public QObject
 {
@@ -34,6 +33,8 @@ public:
 
     bool isRunning() const;
     qint64 droppedFrames() const;
+    qint64 bytesToWrite() const;
+    qint64 backpressureWaits() const;
 
 signals:
     void frameDropped(qint64 total);
@@ -47,6 +48,9 @@ private:
     QSize m_size;
     int m_fps = 30;
     qint64 m_dropped = 0;
+    qint64 m_backpressureWaits = 0;
+    QImage m_convertedFrame;
+    qint64 m_convertedKey = 0;
 };
 
 #endif // FFMPEGENCODER_H

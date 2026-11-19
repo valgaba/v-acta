@@ -5,10 +5,11 @@
 
 #include <QColor>
 #include <QFont>
+#include <QPainterPath>
 #include <QStringList>
 #include <Qt>
 
-class QPainterPath;
+class QPainter;
 
 /* Texto configurable de la composicion: fuente, tamano, color, negrita,
    cursiva, alineacion, contorno, sombra y fondo. */
@@ -69,6 +70,8 @@ protected:
     QFont buildFont() const;
     QStringList wrapLines(const QFont &font) const;
     QPainterPath buildPath(const QFont &font) const;
+    const QPainterPath &cachedPath() const;
+    const QPainterPath &cachedOutlinePath() const;
 
     QString m_text = QStringLiteral("Texto");
     QString m_fontFamily = QStringLiteral("Segoe UI");
@@ -84,6 +87,17 @@ protected:
     QColor m_shadowColor = QColor(0, 0, 0, 160);
     bool m_backgroundEnabled = false;
     QColor m_backgroundColor = QColor(0, 0, 0, 160);
+
+    mutable bool m_pathCacheValid = false;
+    mutable QString m_cachedText;
+    mutable QFont m_cachedFont;
+    mutable QRectF m_cachedRect;
+    mutable Qt::Alignment m_cachedAlignment = Qt::AlignLeft;
+    mutable QPainterPath m_cachedPath;
+
+    mutable bool m_outlineCacheValid = false;
+    mutable int m_cachedOutlineWidth = -1;
+    mutable QPainterPath m_cachedOutlinePath;
 };
 
 #endif // TEXTOVERLAYITEM_H

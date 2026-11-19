@@ -1,6 +1,8 @@
 #include "mainwindow.h"
 
-#include "capture/videocapture.h"
+#include "capture/videodevicemanager.h"
+#include "capture/videodevicepropertiesservice.h"
+#include "capture/videodevicesettingsstore.h"
 #include "composition/compositionview.h"
 #include "composition/overlayitem.h"
 #include "composition/textoverlayitem.h"
@@ -14,6 +16,7 @@
 #include "widgets/previewpanel.h"
 #include "widgets/propertiespanel.h"
 #include "widgets/recordingpanel.h"
+#include "widgets/videodevicepropertiesdialog.h"
 
 #include <QAction>
 #include <QCloseEvent>
@@ -141,9 +144,14 @@ void MainWindow::buildWorkspace()
         if (!m_closing)
             m_recording->refreshAudioMonitor();
         if (!m_closing) {
-            QMessageBox::information(
-                this, tr("Grabación finalizada"),
-                tr("Archivo guardado:\n%1").arg(QDir::toNativeSeparators(path)));
+            QString info = tr("Archivo guardado:\n%1")
+                               .arg(QDir::toNativeSeparators(path));
+            const QString logPath = m_recording->lastLogPath();
+            if (!logPath.isEmpty()) {
+                info += tr("\n\nRegistro de diagnóstico:\n%1")
+                            .arg(QDir::toNativeSeparators(logPath));
+            }
+            QMessageBox::information(this, tr("Grabación finalizada"), info);
         }
     });
     connect(m_recording, &RecordingController::errorOccurred, this, [this](const QString &message) {
@@ -181,6 +189,8 @@ void MainWindow::buildWorkspace()
 
     connect(m_devicesPanel, &DevicesPanel::deviceSelected,
             this, &MainWindow::onDeviceSelected);
+    connect(m_devicesPanel, &DevicesPanel::propertiesRequested,
+            this, &MainWindow::openDeviceProperties);
     connect(m_previewPanel->composition(), &CompositionView::textEditRequested,
             this, &MainWindow::editTextLayer);
     connect(m_previewPanel->composition(), &CompositionView::contextMenuRequested,
@@ -190,15 +200,16 @@ void MainWindow::buildWorkspace()
                 setCameraMuted(!m_cameraMuted);
             });
 
-    m_capture = new VideoCapture(this);
+    m_capture = new VideoDeviceManager(this);
 
-    connect(m_capture, &VideoCapture::frameReady, this, [this](const QImage &image) {
+    connect(m_capture, &VideoDeviceManager::frameReady, this, [this](const QImage &image) {
         if (m_cameraMuted)
             return;
         m_captureRetries = 0;
         m_previewPanel->composition()->setVideoImage(image);
     });
-    connect(m_capture, &VideoCapture::captureStarted, this, [this]() {
+    connect(m_capture, &VideoDeviceManager::captureStarted, this, [this]() {
+        updateRecordingBackendInfo();
         if (m_cameraMuted)
             return;
         if (!isRecordingNow()) {
@@ -206,7 +217,7 @@ void MainWindow::buildWorkspace()
             m_recordingPanel->setStateText(tr("Cámara activa"));
         }
     });
-    connect(m_capture, &VideoCapture::captureStopped, this, [this]() {
+    connect(m_capture, &VideoDeviceManager::captureStopped, this, [this]() {
         if (!isRecordingNow()) {
             m_statusState->setText(m_cameraMuted ? tr("Cámara desactivada") : tr("Sin señal"));
             m_recordingPanel->setStateText(m_cameraMuted ? tr("Cámara desactivada")
@@ -216,8 +227,9 @@ void MainWindow::buildWorkspace()
         if (!m_cameraMuted)
             m_previewPanel->composition()->setPlaceholder(tr("Sin señal de vídeo"));
     });
-    connect(m_capture, &VideoCapture::errorOccurred, this, &MainWindow::handleCaptureError);
-    connect(m_capture, &VideoCapture::formatChanged, this, [this](const QSize &size, qreal fps) {
+    connect(m_capture, &VideoDeviceManager::errorOccurred,
+            this, &MainWindow::handleCaptureError);
+    connect(m_capture, &VideoDeviceManager::formatChanged, this, [this](const QSize &size, qreal fps) {
         if (isRecordingNow())
             return;
         m_recordingPanel->setResolution(
@@ -484,6 +496,11 @@ void MainWindow::onDeviceSelected(const QString &id, const QString &name)
     m_recordingPanel->setDeviceName(name);
     m_statusDevice->setText(tr("Dispositivo: %1").arg(name));
 
+    if (isRecordingNow()) {
+        m_statusState->setText(tr("Detén la grabación para cambiar de dispositivo"));
+        return;
+    }
+
     if (m_cameraMuted) {
         if (!isRecordingNow())
             m_statusState->setText(tr("Cámara desactivada"));
@@ -501,9 +518,131 @@ void MainWindow::onDeviceSelected(const QString &id, const QString &name)
     startCapture();
 }
 
+void MainWindow::openDeviceProperties(const QString &devicePath, const QString &name)
+{
+    Q_UNUSED(name)
+
+    if (devicePath.isEmpty())
+        return;
+
+    const VideoDeviceInfo device =
+        VideoDevicePropertiesService::device(devicePath);
+    if (!device.isValid()) {
+        QMessageBox::warning(this, tr("Propiedades del dispositivo"),
+                             tr("El dispositivo ya no está disponible."));
+        return;
+    }
+
+    QList<VideoFormatInfo> formats;
+    if (m_capture)
+        formats = m_capture->formatsForDevice(devicePath);
+    if (formats.isEmpty())
+        formats = VideoDevicePropertiesService::formats(devicePath);
+
+    VideoFormatInfo current;
+    if (m_capture && m_capture->activeDeviceId() == devicePath)
+        current = m_capture->currentFormat();
+    if (!current.isValid()) {
+        current = VideoDevicePropertiesService::formatFromConfig(
+            devicePath, VideoDeviceSettingsStore::instance().formatFor(devicePath));
+    }
+    if (!current.isValid())
+        current = VideoDevicePropertiesService::defaultFormat(devicePath);
+
+    if (current.isValid()) {
+        bool found = false;
+        for (const VideoFormatInfo &format : formats) {
+            if (format.key() == current.key()) {
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            formats.append(current);
+    }
+
+    if (formats.isEmpty()) {
+        QMessageBox::warning(
+            this, tr("Propiedades del dispositivo"),
+            tr("La cámara no ha devuelto formatos utilizables. "
+               "No se muestran opciones inventadas."));
+        return;
+    }
+
+    auto applyHandler = [this](const QString &devicePath,
+                               const VideoFormatInfo &format,
+                               QString *error) {
+        if (isRecordingNow()) {
+            if (error)
+                *error = tr("Detén la grabación antes de cambiar el formato.");
+            return false;
+        }
+        if (m_cameraMuted) {
+            if (error)
+                *error = tr("Activa la cámara antes de aplicar el formato.");
+            return false;
+        }
+        if (!m_capture) {
+            if (error)
+                *error = tr("No hay un gestor de captura disponible.");
+            return false;
+        }
+
+        if (!m_capture->applyFormat(devicePath, format, error))
+            return false;
+
+        m_activeDeviceId = m_capture->activeDeviceId();
+        m_devicesPanel->selectDevice(devicePath);
+
+        updateRecordingBackendInfo();
+
+        const VideoDeviceInfo info =
+            VideoDevicePropertiesService::device(devicePath);
+        m_recordingPanel->setDeviceName(info.name);
+        m_statusDevice->setText(tr("Dispositivo: %1").arg(info.name));
+        m_statusState->setText(tr("Formato de captura aplicado"));
+        return true;
+    };
+
+    VideoDevicePropertiesDialog dialog(
+        device, formats, current, isRecordingNow(),
+        applyHandler,
+        [this](const QString &path) {
+            return m_capture ? m_capture->formatsForDevice(path)
+                             : VideoDevicePropertiesService::formats(path);
+        },
+        [this](const QString &path) {
+            return m_capture ? m_capture->controlsForDevice(path)
+                             : QList<VideoControlInfo>();
+        },
+        [this](const QString &path, const QString &controlId, int value,
+               bool automatic, QString *error) {
+            if (!m_capture) {
+                if (error)
+                    *error = tr("No hay un gestor de captura disponible.");
+                return false;
+            }
+            return m_capture->applyControl(path, controlId, value, automatic,
+                                           error);
+        },
+        this);
+
+    // La vista previa reutiliza los fotogramas de la captura activa.
+    // No se abre una segunda instancia de la camara.
+    if (m_capture) {
+        connect(m_capture, &VideoDeviceManager::frameReady,
+                &dialog, &VideoDevicePropertiesDialog::setPreviewFrame);
+    }
+
+    dialog.exec();
+}
+
 void MainWindow::startCapture()
 {
     if (!m_capture || m_cameraMuted)
+        return;
+
+    if (isRecordingNow())
         return;
 
     const QString deviceId = m_devicesPanel->selectedDeviceId();
@@ -523,6 +662,9 @@ void MainWindow::startCapture()
         handleCaptureError(error);
         return;
     }
+
+    if (m_recording)
+        updateRecordingBackendInfo();
 
     if (!isRecordingNow()) {
         m_statusState->setText(tr("Iniciando cámara…"));
@@ -552,6 +694,19 @@ void MainWindow::stopCapture()
                                                  : tr("Sin dispositivo"));
         }
     }
+}
+
+void MainWindow::updateRecordingBackendInfo()
+{
+    if (!m_recording || !m_capture)
+        return;
+
+    QString backend = m_capture->backendName();
+    const QString details = m_capture->backendDetails();
+    if (!details.isEmpty())
+        backend += QStringLiteral(" — ") + details;
+
+    m_recording->setCaptureBackendName(backend);
 }
 
 void MainWindow::handleCaptureError(const QString &message)

@@ -76,6 +76,21 @@ bool SettingsManager::load(QString *error)
     m_config.video.deviceId = video.value(QStringLiteral("deviceId")).toString();
     m_config.video.deviceName = video.value(QStringLiteral("deviceName")).toString();
 
+    m_config.videoDevices.clear();
+    const QJsonObject videoDevices = root.value(QStringLiteral("videoDevices")).toObject();
+    for (auto it = videoDevices.constBegin(); it != videoDevices.constEnd(); ++it) {
+        const QJsonObject object = it.value().toObject();
+        VideoDeviceConfig device;
+        device.devicePath = object.value(QStringLiteral("devicePath")).toString(it.key());
+        device.name = object.value(QStringLiteral("name")).toString();
+        const QJsonObject format = object.value(QStringLiteral("format")).toObject();
+        device.format.width = format.value(QStringLiteral("width")).toInt();
+        device.format.height = format.value(QStringLiteral("height")).toInt();
+        device.format.fps = format.value(QStringLiteral("fps")).toDouble();
+        device.format.pixelFormat = format.value(QStringLiteral("pixelFormat")).toString();
+        m_config.videoDevices.insert(it.key(), device);
+    }
+
     const QJsonObject recording = root.value(QStringLiteral("recording")).toObject();
     m_config.recording.format = recording.value(QStringLiteral("format")).toString(m_config.recording.format);
     m_config.recording.codec = recording.value(QStringLiteral("codec")).toString(m_config.recording.codec);
@@ -122,11 +137,28 @@ bool SettingsManager::save(QString *error)
     recording.insert(QStringLiteral("fps"), m_config.recording.fps);
     recording.insert(QStringLiteral("resolution"), m_config.recording.resolution);
 
+    QJsonObject videoDevices;
+    for (auto it = m_config.videoDevices.constBegin();
+         it != m_config.videoDevices.constEnd(); ++it) {
+        QJsonObject format;
+        format.insert(QStringLiteral("width"), it.value().format.width);
+        format.insert(QStringLiteral("height"), it.value().format.height);
+        format.insert(QStringLiteral("fps"), it.value().format.fps);
+        format.insert(QStringLiteral("pixelFormat"), it.value().format.pixelFormat);
+
+        QJsonObject object;
+        object.insert(QStringLiteral("devicePath"), it.value().devicePath);
+        object.insert(QStringLiteral("name"), it.value().name);
+        object.insert(QStringLiteral("format"), format);
+        videoDevices.insert(it.key(), object);
+    }
+
     QJsonObject root;
     root.insert(QStringLiteral("version"), 1);
     root.insert(QStringLiteral("audio"), audio);
     root.insert(QStringLiteral("video"), video);
     root.insert(QStringLiteral("recording"), recording);
+    root.insert(QStringLiteral("videoDevices"), videoDevices);
 
     QSaveFile file(m_filePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {

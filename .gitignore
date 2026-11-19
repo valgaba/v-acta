@@ -11,6 +11,12 @@
 /tools/ffmpeg.exe
 /tools/*.exe
 
+# Sonda DirectShow (artefactos de compilación)
+/tools/video-probe/bin/
+/tools/video-probe/obj/
+/tools/video-probe/moc/
+/tools/video-probe/Makefile*
+
 # Qt / qmake
 /build/
 /debug/

@@ -3,6 +3,8 @@
 
 #include "widgets/panel.h"
 
+#include <QPoint>
+
 class Button;
 class Label;
 class QListWidget;
@@ -35,14 +37,19 @@ signals:
     void deviceSelected(const QString &id, const QString &name);
     void deviceCountChanged(int count);
     void cameraToggleRequested();
+    void propertiesRequested(const QString &devicePath, const QString &name);
 
 private:
     void handleCurrentItem(QListWidgetItem *current);
+    void showContextMenu(const QPoint &position);
+    void emitPropertiesForCurrent();
+    void updateControls();
 
     QListWidget *m_list = nullptr;
     Label *m_status = nullptr;
     Button *m_refresh = nullptr;
     Button *m_cameraButton = nullptr;
+    Button *m_properties = nullptr;
     bool m_cameraEnabled = true;
 };
 
