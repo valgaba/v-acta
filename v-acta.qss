@@ -94,18 +94,30 @@ QLabel#PreviewHint {
 
 QLabel#RecordingTime {
     color: #8a8d96;
-    font-size: 20pt;
+    font-size: 17pt;
     font-weight: bold;
 }
 
 QLabel#RecordingInfo {
     color: #8a8d96;
-    font-size: 12px;
+    font-size: 10px;
 }
 
 QLabel#RecordingState {
     color: #80a4ae;
     font-size: 12px;
+    font-weight: bold;
+}
+
+QLabel#StorageTime {
+    color: #80a4ae;
+    font-size: 11px;
+    font-weight: bold;
+}
+
+QLabel#StorageCpu {
+    color: #8a8d96;
+    font-size: 11px;
     font-weight: bold;
 }
 
@@ -476,6 +488,31 @@ QSlider::handle:horizontal {
     border-radius: 3px;
 }
 
+QSlider::groove:vertical {
+    border: 1px solid #686b74;
+    width: 6px;
+    background: #181e2c;
+    border-radius: 3px;
+}
+
+QSlider::sub-page:vertical {
+    background: #4c5a74;
+    border-radius: 3px;
+}
+
+QSlider::handle:vertical {
+    background: #80a4ae;
+    border: 1px solid #80a4ae;
+    height: 12px;
+    width: 14px;
+    margin: 0 -5px;
+    border-radius: 3px;
+}
+
+QSlider::handle:vertical:hover {
+    background: #9fc3cc;
+}
+
 QDialog#AboutDialog {
     background-color: #181e2c;
 }
@@ -607,6 +644,15 @@ QWidget#DevicePropertiesForm {
     background: transparent;
 }
 
+QScrollArea#OptionsScroll {
+    background: transparent;
+    border: none;
+}
+
+QWidget#OptionsForm {
+    background: transparent;
+}
+
 QDialog#VideoDeviceControlsDialog {
     background-color: #181e2c;
 }
@@ -615,6 +661,15 @@ QDialog#VideoDeviceControlsDialog QLabel {
     color: #8a8d96;
     background: transparent;
     border: none;
+}
+
+QDialog#VideoDeviceControlsDialog QCheckBox {
+    padding: 0;
+}
+
+QDialog#VideoDeviceControlsDialog QCheckBox::indicator {
+    width: 12px;
+    height: 12px;
 }
 
 QScrollArea#DeviceControlsScroll {
@@ -634,6 +689,31 @@ QLabel#ControlValue {
     color: #80a4ae;
     font-weight: bold;
     font-size: 16px;
+}
+
+QLabel#ControlName {
+    color: #8a8d96;
+    background: transparent;
+    border: none;
+    font-size: 10px;
+    padding: 0;
+}
+
+QLabel#VideoInputSummary {
+    color: #dfdbd2;
+    background: transparent;
+    border: none;
+    font-size: 12px;
+    font-weight: bold;
+}
+
+QLabel#VideoRelationship {
+    color: #d6b36a;
+    background-color: #141a26;
+    border: 1px solid #333b4f;
+    border-radius: 3px;
+    padding: 6px;
+    font-size: 11px;
 }
 
 QWidget#PropertiesContent {

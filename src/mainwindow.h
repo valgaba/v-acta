@@ -6,10 +6,13 @@
 #include <QPoint>
 #include <QString>
 
+#include "core/cpuusage.h"
+
 class QAction;
 class QCloseEvent;
 class QLabel;
 class QSplitter;
+class QTimer;
 class Panel;
 class DevicesPanel;
 class LayersPanel;
@@ -53,6 +56,7 @@ private:
     void stopCapture();
     void handleCaptureError(const QString &message);
     void updateRecordingBackendInfo();
+    void updateStorageInfo();
     void addTextLayer();
     void addImageLayer();
     void addClockLayer();
@@ -88,6 +92,12 @@ private:
     QLabel *m_statusState = nullptr;
     QLabel *m_statusFps = nullptr;
     QLabel *m_statusDevice = nullptr;
+
+    QTimer *m_storageTimer = nullptr;
+    QTimer *m_cpuTimer = nullptr;
+    CpuUsageMonitor m_cpuMonitor;
+    qint64 m_storageMeasuredBytes = 0;
+    qint64 m_storageMeasuredMs = 0;
 };
 
 #endif // MAINWINDOW_H

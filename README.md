@@ -139,6 +139,56 @@ no se puede crear o conectar, cae en `QtCaptureBackend`. Solo uno de los dos
 mantiene la cámara abierta. La ventana usa los formatos nativos y los controles
 DirectShow cuando están disponibles.
 
+## Panel de grabación y almacenamiento
+
+El panel inferior ocupa todo el ancho disponible, pero se organiza en una sola
+fila para reducir al mínimo su altura:
+
+- REC, pausa y detener;
+- duración y estado;
+- vúmetro;
+- resolución de salida, FPS y calidad;
+- `ALMACENAMIENTO` con espacio libre y tiempo estimado;
+- `CPU` con el uso total del sistema.
+
+El texto del dispositivo no aparece en el panel inferior; la cámara se gestiona
+desde el panel de dispositivos.
+
+El orden derecho es:
+
+```text
+... | 1920 x 1080 | 25 FPS | Calidad: Alta | ALMACENAMIENTO: 237,7 GB · 72 h 49 min | CPU: 37 %
+```
+
+`ALMACENAMIENTO` usa el volumen real de la carpeta de destino. El disco, el
+espacio total/usado y la barra de capacidad no se muestran.
+
+La estimación usa la resolución, FPS, códec, calidad y audio configurados, más
+un margen de contenedor. Con CRF el resultado es aproximado. Durante una
+grabación se sustituye por la tasa real de crecimiento de los temporales. Los
+umbrales internos son 10 minutos/512 MB para crítico y 3 horas/5 GB para
+advertencia; se reservan 256 MB para el cierre del archivo. El color del texto
+cambia según ese estado.
+
+## Configuración de vídeo
+
+V-ACTA separa dos grupos:
+
+- **Cámara (entrada):** dispositivo, resolución, FPS y formato de píxel reales.
+  Se eligen en **Propiedades de la cámara**.
+- **Grabación (salida):** resolución, FPS, códec y calidad. Se eligen en
+  **Opciones**.
+
+La opción **Igual que la entrada** usa el formato efectivo de la cámara para la
+salida, sin escalar ni cambiar FPS. Si la salida no coincide, la interfaz avisa
+de la conversión; si se amplía, avisa de que no se crea detalle real. La
+relación se muestra también en las propiedades de la cámara.
+
+La calidad se aplica como CRF en H.264/H.265 (18 alta, 22 media, 26 baja) o
+`q:v` en MPEG-4. No cambia la resolución ni los FPS. DirectShow no expone
+espacio de color y rango en los formatos actuales; la interfaz lo indica en
+lugar de inventar valores.
+
 ## Diagnóstico
 
 Cada grabación genera un `.log` junto al vídeo con fotogramas debidos, enviados,
@@ -157,6 +207,19 @@ Herramientas independientes:
   GPU, cámaras y códecs de FFmpeg).
 - `tools/diagnostics/analyze-recording.ps1`: compara varios `.log` y resume
   duración de vídeo/audio, deriva, tempo aplicado, FPS, drops, CPU y RAM.
+- `tools/diagnostics/verify-recording.ps1`: comprueba duraciones, pistas, tamaño
+  y diferencia vídeo/audio de un archivo con FFprobe.
+
+## Estabilidad de grabaciones largas
+
+La auditoría técnica y las correcciones aplicadas están en
+[`docs/recording-stability-audit.md`](docs/recording-stability-audit.md). El
+protocolo obligatorio de 1 minuto a 6 horas está en
+[`docs/long-recording-test-plan.md`](docs/long-recording-test-plan.md).
+
+Una grabación solo se considera protegida cuando se ha cerrado, verificado con
+FFprobe y reproducido completa. Ninguna prueba de 3 o 6 horas se ha ejecutado
+todavía para esta auditoría.
 
 ## Dependencias y licencia
 

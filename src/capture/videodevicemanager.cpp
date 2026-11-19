@@ -16,8 +16,12 @@ VideoDeviceManager::VideoDeviceManager(QObject *parent) : QObject(parent)
     m_dshow = new DirectShowCaptureBackend(this);
 
     auto connectBackend = [this](IVideoCaptureBackend *backend) {
-        connect(backend, &IVideoCaptureBackend::frameReady,
-                this, &VideoDeviceManager::frameReady);
+        connect(backend, &IVideoCaptureBackend::frameReady, this,
+                [this](const QImage &image) {
+                    m_lastFrameClock.restart();
+                    m_watchdogFired = false;
+                    emit frameReady(image);
+                });
         connect(backend, &IVideoCaptureBackend::captureStarted,
                 this, &VideoDeviceManager::captureStarted);
         connect(backend, &IVideoCaptureBackend::captureStopped,
@@ -28,6 +32,18 @@ VideoDeviceManager::VideoDeviceManager(QObject *parent) : QObject(parent)
 
     connectBackend(m_qt);
     connectBackend(m_dshow);
+
+    m_watchdog = new QTimer(this);
+    m_watchdog->setInterval(2000);
+    connect(m_watchdog, &QTimer::timeout, this, [this]() {
+        if (!isActive() || m_watchdogFired)
+            return;
+        if (m_lastFrameClock.isValid() && m_lastFrameClock.elapsed() > 5000) {
+            m_watchdogFired = true;
+            emit errorOccurred(
+                tr("La cámara lleva más de 5 segundos sin entregar fotogramas."));
+        }
+    });
 
     connect(m_qt, &IVideoCaptureBackend::formatChanged, this,
             [this](const QSize &resolution, qreal frameRate) {
@@ -85,6 +101,9 @@ bool VideoDeviceManager::start(const QString &devicePath, QString *error)
         m_backendDetails.clear();
         m_activeDevicePath = devicePath;
         m_activeFormat = m_dshow->activeFormat();
+        m_lastFrameClock.restart();
+        m_watchdogFired = false;
+        m_watchdog->start();
         return true;
     }
 
@@ -107,6 +126,9 @@ bool VideoDeviceManager::start(const QString &devicePath, QString *error)
 
     m_activeDevicePath = devicePath;
     m_activeFormat = m_qt->activeFormat();
+    m_lastFrameClock.restart();
+    m_watchdogFired = false;
+    m_watchdog->start();
     return true;
 }
 
@@ -124,6 +146,9 @@ void VideoDeviceManager::restoreOldBackend(const QString &path,
     backend->start(path, format, &ignored);
     m_activeDevicePath = path;
     m_activeFormat = backend->activeFormat();
+    m_lastFrameClock.restart();
+    m_watchdogFired = false;
+    m_watchdog->start();
 }
 
 bool VideoDeviceManager::applyFormat(const QString &devicePath,
@@ -210,6 +235,9 @@ bool VideoDeviceManager::applyFormat(const QString &devicePath,
     m_activeDevicePath = devicePath;
     m_activeFormat = actual;
     m_useDirectShow = (backend == static_cast<IVideoCaptureBackend *>(m_dshow));
+    m_lastFrameClock.restart();
+    m_watchdogFired = false;
+    m_watchdog->start();
 
     const VideoDeviceInfo info =
         VideoDevicePropertiesService::device(devicePath);
@@ -226,6 +254,9 @@ bool VideoDeviceManager::applyFormat(const QString &devicePath,
 
 void VideoDeviceManager::stop()
 {
+    if (m_watchdog)
+        m_watchdog->stop();
+    m_watchdogFired = false;
     if (m_dshow)
         m_dshow->stop();
     if (m_qt)

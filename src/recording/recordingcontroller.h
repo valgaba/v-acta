@@ -2,6 +2,7 @@
 #define RECORDINGCONTROLLER_H
 
 #include "recording/recordingdiagnostics.h"
+#include "capture/videodeviceinfo.h"
 
 #include <QElapsedTimer>
 #include <QImage>
@@ -32,6 +33,7 @@ public:
     bool isPaused() const;
     QString lastLogPath() const;
     void setCaptureBackendName(const QString &backendName);
+    void setInputFormat(const VideoFormatInfo &format);
 
     bool refreshAudioMonitor(QString *error = nullptr);
     void stopAudioMonitor();
@@ -50,9 +52,11 @@ signals:
     void resumed();
     void stopped(const QString &filePath);
     void errorOccurred(const QString &message);
+    void warningOccurred(const QString &message);
     void elapsedChanged(qint64 milliseconds);
     void frameDropped(qint64 total);
     void audioLevelsChanged(float leftDb, float rightDb);
+    void storageBytesChanged(qint64 bytes, qint64 elapsedMs);
 
 private:
     void renderFrame();
@@ -76,7 +80,7 @@ private:
     bool muxAudioAndVideo(const QString &videoPath, const QString &audioPath,
                           const QString &outputPath, const QString &format,
                           qint64 audioOffsetMs, double audioTempo, QString *error) const;
-    void cleanup();
+    void cleanup(bool removeTemps = true);
 
     CompositionView *m_composition = nullptr;
     FfmpegEncoder *m_encoder = nullptr;
@@ -102,11 +106,15 @@ private:
     qint64 m_audioStartMs = -1;
     qint64 m_audioStopMs = -1;
     qint64 m_lastLoggedSecond = -1;
+    qint64 m_lastStorageCheckMs = -1;
+    bool m_storageWarned = false;
+    bool m_stopping = false;
     QImage m_lastFrame;
     RecordingDiagnostics m_diagnostics;
 
     QString m_monitorDeviceId;
     QString m_captureBackendName;
+    VideoFormatInfo m_inputFormat;
     int m_monitorSampleRate = 0;
     int m_monitorChannels = 0;
 

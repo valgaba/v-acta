@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 
+#include "capture/videoconfigurationservice.h"
 #include "capture/videodevicemanager.h"
 #include "capture/videodevicepropertiesservice.h"
 #include "capture/videodevicesettingsstore.h"
@@ -8,6 +9,7 @@
 #include "composition/textoverlayitem.h"
 #include "core/SettingsManager.h"
 #include "recording/recordingcontroller.h"
+#include "recording/storageestimator.h"
 #include "widgets/aboutdialog.h"
 #include "widgets/devicespanel.h"
 #include "widgets/layerspanel.h"
@@ -24,6 +26,7 @@
 #include <QDialog>
 #include <QDir>
 #include <QFileDialog>
+#include <QHBoxLayout>
 #include <QImage>
 #include <QInputDialog>
 #include <QKeySequence>
@@ -105,6 +108,31 @@ void MainWindow::buildWorkspace()
 
     m_recording = new RecordingController(m_previewPanel->composition(), this);
 
+    m_storageTimer = new QTimer(this);
+    m_storageTimer->setInterval(5000);
+    connect(m_storageTimer, &QTimer::timeout,
+            this, &MainWindow::updateStorageInfo);
+    m_storageTimer->start();
+
+    m_cpuTimer = new QTimer(this);
+    m_cpuTimer->setInterval(1000);
+    connect(m_cpuTimer, &QTimer::timeout, this, [this]() {
+        if (!m_recordingPanel)
+            return;
+        const double usage = m_cpuMonitor.sample();
+        m_recordingPanel->setCpuUsage(usage);
+    });
+    m_cpuTimer->start();
+    m_cpuMonitor.sample();
+    if (m_recordingPanel)
+        m_recordingPanel->setCpuUsage(-1.0);
+
+    connect(m_recording, &RecordingController::storageBytesChanged, this,
+            [this](qint64 bytes, qint64 elapsedMs) {
+                m_storageMeasuredBytes = bytes;
+                m_storageMeasuredMs = elapsedMs;
+            });
+
     connect(m_recordingPanel, &RecordingPanel::recordRequested, this, [this]() {
         if (!m_recording->isRecording()) {
             m_statusState->setText(tr("Iniciando grabación…"));
@@ -123,8 +151,11 @@ void MainWindow::buildWorkspace()
     connect(m_recording, &RecordingController::started, this, [this]() {
         m_recordingPanel->setRecording(true);
         m_recordingPanel->setElapsed(0);
+        m_storageMeasuredBytes = 0;
+        m_storageMeasuredMs = 0;
         m_statusState->setText(tr("Grabando"));
         updateRecordingActions();
+        updateStorageInfo();
     });
     connect(m_recording, &RecordingController::paused, this, [this]() {
         m_recordingPanel->setPaused(true);
@@ -139,31 +170,46 @@ void MainWindow::buildWorkspace()
     connect(m_recording, &RecordingController::stopped, this, [this](const QString &path) {
         m_recordingPanel->setRecording(false);
         m_recordingPanel->setElapsed(0);
-        m_statusState->setText(tr("Grabación guardada"));
+        m_storageMeasuredBytes = 0;
+        m_storageMeasuredMs = 0;
+        m_statusState->setText(tr("Grabación finalizada"));
         updateRecordingActions();
+        updateStorageInfo();
         if (!m_closing)
             m_recording->refreshAudioMonitor();
         if (!m_closing) {
-            QString info = tr("Archivo guardado:\n%1")
+            QString info = tr("Archivo finalizado:\n%1")
                                .arg(QDir::toNativeSeparators(path));
             const QString logPath = m_recording->lastLogPath();
             if (!logPath.isEmpty()) {
                 info += tr("\n\nRegistro de diagnóstico:\n%1")
                             .arg(QDir::toNativeSeparators(logPath));
             }
+            info += tr("\n\nComprueba la reproducción completa antes de dar la "
+                       "grabación por válida.");
             QMessageBox::information(this, tr("Grabación finalizada"), info);
         }
     });
     connect(m_recording, &RecordingController::errorOccurred, this, [this](const QString &message) {
         m_recordingPanel->setRecording(false);
         m_recordingPanel->setElapsed(0);
+        m_storageMeasuredBytes = 0;
+        m_storageMeasuredMs = 0;
         m_statusState->setText(tr("Error de grabación"));
         updateRecordingActions();
+        updateStorageInfo();
         if (!m_closing)
             m_recording->refreshAudioMonitor();
         if (!m_closing)
             QMessageBox::warning(this, tr("Grabación"), message);
     });
+    connect(m_recording, &RecordingController::warningOccurred, this,
+            [this](const QString &message) {
+                m_statusState->setText(tr("Aviso de grabación"));
+                m_statusState->setToolTip(message);
+                m_recordingPanel->setStateText(tr("Aviso"));
+                statusBar()->showMessage(message, 15000);
+            });
     connect(m_recording, &RecordingController::elapsedChanged,
             m_recordingPanel, &RecordingPanel::setElapsed);
     connect(m_recording, &RecordingController::audioLevelsChanged,
@@ -182,7 +228,7 @@ void MainWindow::buildWorkspace()
 
     m_rightSplitter->setSizes({360, 300});
     m_topSplitter->setSizes({280, 720, 340});
-    m_mainSplitter->setSizes({640, 120});
+    m_mainSplitter->setSizes({640, 72});
 
     m_propertiesPanel->setCompositionView(m_previewPanel->composition());
     m_layersPanel->setCompositionView(m_previewPanel->composition());
@@ -229,13 +275,27 @@ void MainWindow::buildWorkspace()
     });
     connect(m_capture, &VideoDeviceManager::errorOccurred,
             this, &MainWindow::handleCaptureError);
-    connect(m_capture, &VideoDeviceManager::formatChanged, this, [this](const QSize &size, qreal fps) {
+    connect(m_capture, &VideoDeviceManager::formatChanged, this, [this](const QSize &, qreal) {
+        if (!m_capture)
+            return;
+
+        const VideoFormatInfo input = m_capture->currentFormat();
+        if (m_recording)
+            m_recording->setInputFormat(input);
+
         if (isRecordingNow())
             return;
+
+        const VideoOutputPlan plan = VideoConfigurationService::plan(
+            input, SettingsManager::instance().config().recording,
+            m_previewPanel->composition()->canvasSize());
         m_recordingPanel->setResolution(
-            QStringLiteral("%1 x %2").arg(size.width()).arg(size.height()));
-        m_recordingPanel->setFps(qRound(fps));
-        m_statusFps->setText(tr("FPS: %1").arg(qRound(fps)));
+            QStringLiteral("%1 x %2").arg(plan.resolution.width()).arg(plan.resolution.height()));
+        m_recordingPanel->setFps(plan.fps);
+        m_recordingPanel->setQuality(
+            SettingsManager::instance().config().recording.quality);
+        m_statusFps->setText(tr("FPS: %1").arg(plan.fps));
+        updateStorageInfo();
     });
 }
 
@@ -450,13 +510,28 @@ void MainWindow::applySettings()
     const bool recordingNow = isRecordingNow();
     const bool recordingAvailable = RecordingController::isAvailable();
 
-    if (!capturing && !recordingNow) {
-        m_statusFps->setText(tr("FPS: %1").arg(config.recording.fps));
-        m_recordingPanel->setFps(config.recording.fps);
+    VideoFormatInfo input;
+    if (m_capture)
+        input = m_capture->currentFormat();
+    if (!input.isValid()) {
+        input = VideoConfigurationService::savedInputFormat(
+            config.video.deviceId);
+    }
+
+    if (m_recording && input.isValid())
+        m_recording->setInputFormat(input);
+
+    const VideoOutputPlan plan = VideoConfigurationService::plan(
+        input, config.recording,
+        m_previewPanel->composition()->canvasSize());
+    if (!recordingNow) {
+        m_statusFps->setText(tr("FPS: %1").arg(plan.fps));
+        m_recordingPanel->setFps(plan.fps);
         m_recordingPanel->setResolution(
-            config.recording.resolution == QLatin1String("original")
-                ? tr("Original")
-                : config.recording.resolution);
+            QStringLiteral("%1 x %2")
+                .arg(plan.resolution.width())
+                .arg(plan.resolution.height()));
+        m_recordingPanel->setQuality(config.recording.quality);
     }
 
     m_recordingPanel->setCaptureAvailable(recordingAvailable);
@@ -485,6 +560,7 @@ void MainWindow::applySettings()
     if (m_previewPanel)
         m_previewPanel->composition()->refreshClocks();
 
+    updateStorageInfo();
     updateRecordingActions();
 }
 
@@ -594,7 +670,24 @@ void MainWindow::openDeviceProperties(const QString &devicePath, const QString &
         m_activeDeviceId = m_capture->activeDeviceId();
         m_devicesPanel->selectDevice(devicePath);
 
+        if (m_recording)
+            m_recording->setInputFormat(m_capture->currentFormat());
+
+        const VideoOutputPlan plan = VideoConfigurationService::plan(
+            m_capture->currentFormat(),
+            SettingsManager::instance().config().recording,
+            m_previewPanel->composition()->canvasSize());
+        m_recordingPanel->setResolution(
+            QStringLiteral("%1 x %2")
+                .arg(plan.resolution.width())
+                .arg(plan.resolution.height()));
+        m_recordingPanel->setFps(plan.fps);
+        m_recordingPanel->setQuality(
+            SettingsManager::instance().config().recording.quality);
+        m_statusFps->setText(tr("FPS: %1").arg(plan.fps));
+
         updateRecordingBackendInfo();
+        updateStorageInfo();
 
         const VideoDeviceInfo info =
             VideoDevicePropertiesService::device(devicePath);
@@ -625,6 +718,7 @@ void MainWindow::openDeviceProperties(const QString &devicePath, const QString &
             return m_capture->applyControl(path, controlId, value, automatic,
                                            error);
         },
+        m_previewPanel->composition()->canvasSize(),
         this);
 
     // La vista previa reutiliza los fotogramas de la captura activa.
@@ -662,6 +756,9 @@ void MainWindow::startCapture()
         handleCaptureError(error);
         return;
     }
+
+    if (m_recording)
+        m_recording->setInputFormat(m_capture->currentFormat());
 
     if (m_recording)
         updateRecordingBackendInfo();
@@ -709,6 +806,32 @@ void MainWindow::updateRecordingBackendInfo()
     m_recording->setCaptureBackendName(backend);
 }
 
+void MainWindow::updateStorageInfo()
+{
+    if (!m_recordingPanel)
+        return;
+
+    const AppConfig &config = SettingsManager::instance().config();
+
+    VideoFormatInfo input;
+    if (m_capture)
+        input = m_capture->currentFormat();
+    if (!input.isValid())
+        input = VideoConfigurationService::savedInputFormat(
+            config.video.deviceId);
+
+    const qint64 measuredBytes = isRecordingNow() ? m_storageMeasuredBytes : 0;
+    const qint64 measuredMs = isRecordingNow() ? m_storageMeasuredMs : 0;
+
+    const StorageInfo info = StorageEstimator::estimate(
+        config.recording.directory, config.recording, input,
+        m_previewPanel->composition()->canvasSize(),
+        measuredBytes, measuredMs);
+
+    if (m_recordingPanel)
+        m_recordingPanel->setStorageInfo(info);
+}
+
 void MainWindow::handleCaptureError(const QString &message)
 {
     if (!m_capture || m_cameraMuted)
@@ -722,6 +845,11 @@ void MainWindow::handleCaptureError(const QString &message)
         if (!isRecordingNow()) {
             m_statusState->setText(tr("Reconectando cámara…"));
             m_recordingPanel->setStateText(tr("Reconectando…"));
+        } else {
+            statusBar()->showMessage(
+                tr("Cámara interrumpida; intentando reconectar sin detener "
+                   "la grabación."),
+                10000);
         }
         QTimer::singleShot(1500, this, &MainWindow::startCapture);
         return;
@@ -731,6 +859,13 @@ void MainWindow::handleCaptureError(const QString &message)
     if (!isRecordingNow()) {
         m_statusState->setText(tr("Error de captura"));
         m_recordingPanel->setStateText(tr("Sin captura"));
+    } else {
+        m_statusState->setText(tr("Aviso: cámara sin señal"));
+        m_recordingPanel->setStateText(tr("Aviso: cámara"));
+        statusBar()->showMessage(
+            tr("La cámara se ha interrumpido. La grabación continúa con el "
+               "último fotograma y el audio disponible."),
+            20000);
     }
     m_previewPanel->composition()->clearVideo();
     m_previewPanel->composition()->setPlaceholder(tr("Sin señal de vídeo"));
@@ -832,7 +967,11 @@ void MainWindow::updateRecordingActions()
 
 void MainWindow::openOptions()
 {
-    OptionsDialog dialog(this);
+    VideoFormatInfo input;
+    if (m_capture)
+        input = m_capture->currentFormat();
+    OptionsDialog dialog(this, input,
+                         m_previewPanel->composition()->canvasSize());
     if (dialog.exec() == QDialog::Accepted) {
         applySettings();
         if (!m_capture->isActive() && !isRecordingNow())
@@ -855,7 +994,6 @@ void MainWindow::buildStatusBar()
 
     bar->addWidget(m_statusState);
     bar->addPermanentWidget(m_statusFps);
-    bar->addPermanentWidget(m_statusDevice);
 }
 
 // -----------------------------------------------------------------------------
@@ -871,7 +1009,7 @@ void MainWindow::resetInterface()
 
     m_rightSplitter->setSizes({360, 300});
     m_topSplitter->setSizes({280, 720, 340});
-    m_mainSplitter->setSizes({640, 120});
+    m_mainSplitter->setSizes({640, 72});
 }
 
 void MainWindow::saveInterface() const
@@ -947,3 +1085,4 @@ void MainWindow::closeEvent(QCloseEvent *event)
     saveInterface();
     QMainWindow::closeEvent(event);
 }
+

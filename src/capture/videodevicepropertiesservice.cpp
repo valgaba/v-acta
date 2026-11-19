@@ -155,7 +155,7 @@ VideoFormatInfo VideoDevicePropertiesService::defaultFormat(const QString &devic
     if (available.isEmpty())
         return VideoFormatInfo();
 
-    // Preferencia de referencia de V-ACTA: 1920x1080, 16:9 y al menos 30 fps.
+    // Preferencia de referencia de V-ACTA: 1920x1080, 16:9 y 25 fps.
     VideoFormatInfo best;
     int bestScore = std::numeric_limits<int>::max();
 
@@ -165,8 +165,9 @@ VideoFormatInfo VideoDevicePropertiesService::defaultFormat(const QString &devic
 
         if (info.resolution.width() * 9 == info.resolution.height() * 16)
             score -= 150;
-        if (info.maxFrameRate < 29.0f)
+        if (info.maxFrameRate < 24.0f)
             score += 500;
+        score += qAbs(qRound(info.maxFrameRate) - 25) * 20;
 
         if (score < bestScore) {
             bestScore = score;

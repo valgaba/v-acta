@@ -43,6 +43,7 @@ private:
     static QStringList buildArguments(const QString &outputPath, const QSize &size,
                                       int fps, const QString &format,
                                       const QString &codec, const QString &quality);
+    bool writeBuffer(const char *data, qint64 size);
 
     QProcess *m_process = nullptr;
     QSize m_size;
@@ -51,6 +52,7 @@ private:
     qint64 m_backpressureWaits = 0;
     QImage m_convertedFrame;
     qint64 m_convertedKey = 0;
+    QString m_stderrLog;
 };
 
 #endif // FFMPEGENCODER_H

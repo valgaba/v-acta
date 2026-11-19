@@ -42,6 +42,7 @@ SOURCES += \
     src/capture/videocapture.cpp \
     src/capture/videodevicepropertiesservice.cpp \
     src/capture/videodevicesettingsstore.cpp \
+    src/capture/videoconfigurationservice.cpp \
     src/capture/qtcapturebackend.cpp \
     src/capture/directshowcapturebackend.cpp \
     src/capture/videodevicemanager.cpp \
@@ -52,10 +53,12 @@ SOURCES += \
     src/composition/compositionview.cpp \
     src/core/ThemeLoader.cpp \
     src/core/SettingsManager.cpp \
+    src/core/cpuusage.cpp \
     src/recording/ffmpegencoder.cpp \
     src/recording/audiorecorder.cpp \
     src/recording/recordingcontroller.cpp \
     src/recording/recordingdiagnostics.cpp \
+    src/recording/storageestimator.cpp \
     src/widgets/frame.cpp \
     src/widgets/button.cpp \
     src/widgets/label.cpp \
@@ -79,6 +82,7 @@ HEADERS += \
     src/capture/videodeviceinfo.h \
     src/capture/videodevicepropertiesservice.h \
     src/capture/videodevicesettingsstore.h \
+    src/capture/videoconfigurationservice.h \
     src/capture/ivideocapturebackend.h \
     src/capture/qtcapturebackend.h \
     src/capture/directshowcapturebackend.h \
@@ -90,10 +94,12 @@ HEADERS += \
     src/composition/compositionview.h \
     src/core/ThemeLoader.h \
     src/core/SettingsManager.h \
+    src/core/cpuusage.h \
     src/recording/ffmpegencoder.h \
     src/recording/audiorecorder.h \
     src/recording/recordingcontroller.h \
     src/recording/recordingdiagnostics.h \
+    src/recording/storageestimator.h \
     src/widgets/frame.h \
     src/widgets/button.h \
     src/widgets/label.h \

@@ -1,5 +1,6 @@
 #include "recording/recordingcontroller.h"
 
+#include "capture/videoconfigurationservice.h"
 #include "composition/compositionview.h"
 #include "core/SettingsManager.h"
 #include "recording/audiorecorder.h"
@@ -15,13 +16,12 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QStorageInfo>
 #include <QStringList>
 #include <QThread>
 #include <QTimer>
 
 namespace {
-
-constexpr int kMaxFramesPerSecond = 60;
 
 QString sanitizedPrefix(const QString &prefix)
 {
@@ -62,6 +62,9 @@ RecordingController::RecordingController(CompositionView *composition, QObject *
     connect(m_audio, &AudioRecorder::errorOccurred, this, [this](const QString &message) {
         qWarning() << "V-ACTA audio:" << message;
         m_diagnostics.line(QStringLiteral("ERROR de audio: %1").arg(message));
+        emit warningOccurred(
+            tr("La captura de audio se detuvo: %1. El vídeo continúa sin audio.")
+                .arg(message));
         QTimer::singleShot(0, this, [this]() {
             audioStopRecording();
             audioStopMonitor();
@@ -92,8 +95,10 @@ RecordingController::~RecordingController()
         audioStopRecording();
         audioStopMonitor();
         m_encoder->abort();
-        m_diagnostics.finish(QStringLiteral("Grabacion abortada por cierre de la aplicacion."));
-        cleanup();
+        m_diagnostics.finish(QStringLiteral(
+            "Grabacion abortada por cierre de la aplicacion. "
+            "Se conservan los temporales para recuperacion."));
+        cleanup(false);
     } else {
         audioStopMonitor();
     }
@@ -122,6 +127,11 @@ QString RecordingController::lastLogPath() const
 void RecordingController::setCaptureBackendName(const QString &backendName)
 {
     m_captureBackendName = backendName;
+}
+
+void RecordingController::setInputFormat(const VideoFormatInfo &format)
+{
+    m_inputFormat = format;
 }
 
 bool RecordingController::isAvailable()
@@ -354,8 +364,22 @@ void RecordingController::start()
         return;
     }
 
-    m_size = outputSize();
-    m_fps = qBound(1, config.recording.fps, kMaxFramesPerSecond);
+    const QStorageInfo storage(directory);
+    if (storage.isValid() && storage.isReady()
+        && storage.bytesAvailable() < 1024LL * 1024 * 1024) {
+        m_starting = false;
+        emit errorOccurred(
+            tr("No hay espacio suficiente para iniciar una grabación. "
+               "Libera al menos 1 GB en %1.")
+                .arg(directory));
+        return;
+    }
+
+    const VideoOutputPlan plan = VideoConfigurationService::plan(
+        m_inputFormat, config.recording, m_composition->canvasSize());
+    m_size = plan.resolution.isValid() ? plan.resolution
+                                        : m_composition->canvasSize();
+    m_fps = plan.fps;
     m_format = config.recording.format;
     if (m_format != QLatin1String("mp4") && m_format != QLatin1String("mov")
         && m_format != QLatin1String("mkv") && m_format != QLatin1String("avi")) {
@@ -420,6 +444,9 @@ void RecordingController::start()
     m_renderTotalUs = 0;
     m_renderMaxUs = 0;
     m_lastLoggedSecond = -1;
+    m_lastStorageCheckMs = -1;
+    m_storageWarned = false;
+    m_stopping = false;
     m_audioStartMs = -1;
     m_audioStopMs = -1;
     m_videoStartMs = QDateTime::currentMSecsSinceEpoch();
@@ -444,6 +471,14 @@ void RecordingController::start()
                  ? QStringLiteral("sin audio")
                  : config.audio.inputName);
     m_diagnostics.start(logPath, header);
+    m_diagnostics.line(plan.entryText);
+    m_diagnostics.line(plan.outputText);
+    m_diagnostics.line(plan.statusText);
+    if (!plan.warningText.isEmpty())
+        m_diagnostics.line(QStringLiteral("AVISO de conversión: %1")
+                               .arg(plan.warningText));
+    m_diagnostics.line(QStringLiteral("Espacio libre al iniciar: %1 MB")
+                           .arg(storage.bytesAvailable() / (1024 * 1024)));
 
     m_clock.start();
     m_frameTimer->start(10);
@@ -514,13 +549,15 @@ void RecordingController::stop()
     if (!m_recording)
         return;
 
+    m_stopping = true;
     m_frameTimer->stop();
     m_elapsedTimer->stop();
 
     const qint64 activeUs = activeElapsedUs();
     const qint64 target = qMax<qint64>(1, (activeUs * m_fps) / 1000000);
     QString fillError;
-    if (!fillToTarget(target, &fillError))
+    const bool videoComplete = fillToTarget(target, &fillError);
+    if (!videoComplete)
         m_diagnostics.line(QStringLiteral("ERROR al cerrar video: %1").arg(fillError));
 
     m_audioStopMs = QDateTime::currentMSecsSinceEpoch();
@@ -531,17 +568,25 @@ void RecordingController::stop()
 
     QString error;
     if (!m_encoder->finish(&error)) {
-        m_diagnostics.finish(QStringLiteral("ERROR de FFmpeg: %1").arg(error));
-        cleanup();
+        m_diagnostics.finish(QStringLiteral("ERROR de FFmpeg: %1. "
+                                            "Temporales conservados: %2 | %3")
+                                 .arg(error)
+                                 .arg(m_videoTemp)
+                                 .arg(m_audioTemp));
+        cleanup(false);
         m_audioActive = false;
+        m_stopping = false;
         emit errorOccurred(error);
         return;
     }
 
     if (m_framesSent == 0) {
-        m_diagnostics.finish(QStringLiteral("ERROR: no se capturaron fotogramas."));
-        cleanup();
+        m_diagnostics.finish(QStringLiteral("ERROR: no se capturaron fotogramas. "
+                                            "Temporales conservados: %1 | %2")
+                                 .arg(m_videoTemp, m_audioTemp));
+        cleanup(false);
         m_audioActive = false;
+        m_stopping = false;
         emit errorOccurred(tr("No se capturaron fotogramas."));
         return;
     }
@@ -603,11 +648,32 @@ void RecordingController::stop()
     bool success = true;
 
     if (m_audioActive && m_audio && m_audio->hasData()) {
-        success = muxAudioAndVideo(m_videoTemp, m_audioTemp, m_output, m_format,
-                                   offsetMs, audioTempo, &error);
+        const QFileInfo videoInfo(m_videoTemp);
+        const QFileInfo audioInfo(m_audioTemp);
+        const QStorageInfo outputStorage(QFileInfo(m_output).path());
+        const qint64 needed = videoInfo.size() + audioInfo.size()
+            + 64LL * 1024 * 1024;
+
+        if (outputStorage.isValid() && outputStorage.isReady()
+            && outputStorage.bytesAvailable() < needed) {
+            error = tr("No hay espacio suficiente para finalizar el vídeo. "
+                       "Se conservan los temporales para recuperación:\n%1\n%2")
+                        .arg(m_videoTemp, m_audioTemp);
+            success = false;
+        } else {
+            success = muxAudioAndVideo(m_videoTemp, m_audioTemp, m_output,
+                                       m_format, offsetMs, audioTempo, &error);
+        }
+
         if (!success)
             QFile::remove(m_output);
     } else {
+        if (m_audioActive) {
+            emit warningOccurred(
+                tr("No se capturaron muestras de audio; el archivo se cerrará "
+                   "solo con vídeo."));
+        }
+
         QFile::remove(m_output);
         if (!QFile::rename(m_videoTemp, m_output)) {
             if (QFile::copy(m_videoTemp, m_output)) {
@@ -620,23 +686,47 @@ void RecordingController::stop()
     }
 
     if (!success) {
+        if (!m_videoTemp.isEmpty()) {
+            error += tr("\nSe conservan los temporales para recuperación:\n%1\n%2")
+                         .arg(m_videoTemp, m_audioTemp);
+        }
         m_diagnostics.finish(QStringLiteral("ERROR de mezcla: %1").arg(error));
-        cleanup();
+        cleanup(false);
         m_audioActive = false;
+        m_stopping = false;
         emit errorOccurred(error);
         return;
     }
 
+    const QFileInfo outputInfo(m_output);
+    if (!outputInfo.isFile() || outputInfo.size() <= 0) {
+        error = tr("El archivo final no existe o está vacío: %1").arg(m_output);
+        m_diagnostics.finish(QStringLiteral("ERROR: %1").arg(error));
+        cleanup(false);
+        m_audioActive = false;
+        m_stopping = false;
+        emit errorOccurred(error);
+        return;
+    }
+
+    m_diagnostics.line(QStringLiteral("Archivo final verificado: %1 MB")
+                           .arg(outputInfo.size() / (1024 * 1024)));
     m_diagnostics.finish(QStringLiteral("Grabacion finalizada: %1").arg(m_output));
-    cleanup();
+    cleanup(true);
     m_audioActive = false;
+    m_stopping = false;
 
     emit stopped(m_output);
+    if (!videoComplete) {
+        emit warningOccurred(
+            tr("La grabación se cerró, pero el codificador acumuló retraso y "
+               "el vídeo puede ser más corto que la sesión. Revisa el archivo."));
+    }
 }
 
 void RecordingController::renderFrame()
 {
-    if (!m_recording || m_paused)
+    if (!m_recording || m_paused || m_stopping)
         return;
 
     const qint64 target = targetFrames(true);
@@ -660,13 +750,30 @@ void RecordingController::renderFrame()
     if (renderUs > m_renderMaxUs)
         m_renderMaxUs = renderUs;
 
-    const qint64 count = target - m_framesSent;
+    const qint64 count = qMin<qint64>(target - m_framesSent, 3);
     for (qint64 index = 0; index < count; ++index) {
         if (!m_encoder->writeFrame(frame)) {
             ++m_droppedFrames;
             m_diagnostics.line(QStringLiteral(
                 "ERROR: FFmpeg no acepto un fotograma; enviados=%1").arg(m_framesSent));
             emit frameDropped(m_droppedFrames);
+
+            if (!m_encoder->isRunning() && !m_stopping) {
+                m_stopping = true;
+                m_diagnostics.line(QStringLiteral(
+                    "ERROR: FFmpeg dejo de ejecutarse durante la grabacion."));
+                QTimer::singleShot(0, this, &RecordingController::stop);
+            } else if (m_encoder->bytesToWrite() > 128 * 1024 * 1024
+                       && !m_stopping) {
+                m_stopping = true;
+                m_diagnostics.line(QStringLiteral(
+                    "ERROR: cola de FFmpeg saturada; se cierra la grabacion "
+                    "para no agotar la memoria."));
+                emit warningOccurred(
+                    tr("El codificador no puede seguir el ritmo. La grabación "
+                       "se detendrá para cerrar el archivo de forma segura."));
+                QTimer::singleShot(0, this, &RecordingController::stop);
+            }
             break;
         }
 
@@ -681,10 +788,38 @@ void RecordingController::updateElapsed()
     const qint64 elapsedMs = activeElapsedUs() / 1000;
     emit elapsedChanged(elapsedMs);
 
+    if (m_lastStorageCheckMs < 0
+        || elapsedMs - m_lastStorageCheckMs >= 1000) {
+        m_lastStorageCheckMs = elapsedMs;
+        const QStorageInfo storage(QFileInfo(m_output).path());
+        if (storage.isValid() && storage.isReady()
+            && storage.bytesAvailable() < 256LL * 1024 * 1024) {
+            if (!m_storageWarned) {
+                m_storageWarned = true;
+                m_diagnostics.line(
+                    QStringLiteral("AVISO: espacio libre bajo (%1 MB). "
+                                   "Se detendra la grabacion para cerrar el archivo.")
+                        .arg(storage.bytesAvailable() / (1024 * 1024)));
+                emit warningOccurred(
+                    tr("Queda muy poco espacio en disco. La grabación se "
+                       "detendrá para finalizar el archivo de forma segura."));
+            }
+            if (!m_stopping) {
+                m_stopping = true;
+                QTimer::singleShot(0, this, &RecordingController::stop);
+            }
+        }
+    }
+
     const qint64 second = elapsedMs / 1000;
     if (second != m_lastLoggedSecond) {
         m_lastLoggedSecond = second;
         logProgress();
+
+        const qint64 videoBytes = QFileInfo(m_videoTemp).size();
+        const qint64 audioBytes = QFileInfo(m_audioTemp).size();
+        emit storageBytesChanged(qMax<qint64>(0, videoBytes + audioBytes),
+                                 elapsedMs);
     }
 }
 
@@ -707,6 +842,14 @@ bool RecordingController::fillToTarget(qint64 target, QString *error)
     if (m_lastFrame.isNull()) {
         if (error)
             *error = tr("No hay un fotograma válido para completar la grabación.");
+        return false;
+    }
+
+    if (target - m_framesSent > static_cast<qint64>(m_fps) * 10) {
+        if (error) {
+            *error = tr("El codificador acumuló más de 10 segundos de retraso; "
+                        "no se pueden duplicar fotogramas sin bloquear la interfaz.");
+        }
         return false;
     }
 
@@ -756,21 +899,10 @@ void RecordingController::logProgress()
 
 QSize RecordingController::outputSize() const
 {
-    QSize size = m_composition->canvasSize();
-    const QString value = SettingsManager::instance().config().recording.resolution;
-
-    if (value != QLatin1String("original")) {
-        const QStringList parts = value.split(QLatin1Char('x'));
-        if (parts.size() == 2) {
-            const QSize parsed(parts.at(0).toInt(), parts.at(1).toInt());
-            if (parsed.isValid() && !parsed.isEmpty())
-                size = parsed;
-        }
-    }
-
-    size.setWidth(qMax(16, size.width() & ~1));
-    size.setHeight(qMax(16, size.height() & ~1));
-    return size;
+    const AppConfig config = SettingsManager::instance().config();
+    const VideoOutputPlan plan = VideoConfigurationService::plan(
+        m_inputFormat, config.recording, m_composition->canvasSize());
+    return plan.resolution;
 }
 
 QString RecordingController::makeOutputPath(const QString &directory, const QString &prefix,
@@ -833,9 +965,9 @@ bool RecordingController::muxAudioAndVideo(const QString &videoPath, const QStri
          << QStringLiteral("-shortest")
          << QStringLiteral("-avoid_negative_ts") << QStringLiteral("make_zero");
 
-    if (format == QLatin1String("mp4") || format == QLatin1String("mov"))
-        args << QStringLiteral("-movflags") << QStringLiteral("+faststart");
-
+    // El MP4 final se escribe sin +faststart para no duplicar la E/S al cerrar
+    // una grabacion larga. El indice al final sigue siendo valido para
+    // reproduccion local.
     args << outputPath;
     process.setArguments(args);
     process.start();
@@ -846,7 +978,7 @@ bool RecordingController::muxAudioAndVideo(const QString &videoPath, const QStri
         return false;
     }
 
-    if (!process.waitForFinished(60000)) {
+    if (!process.waitForFinished(300000)) {
         if (error)
             *error = tr("FFmpeg no terminó de mezclar el audio a tiempo.");
         process.kill();
@@ -867,14 +999,16 @@ bool RecordingController::muxAudioAndVideo(const QString &videoPath, const QStri
     return true;
 }
 
-void RecordingController::cleanup()
+void RecordingController::cleanup(bool removeTemps)
 {
-    if (!m_videoTemp.isEmpty())
-        QFile::remove(m_videoTemp);
-    if (!m_audioTemp.isEmpty())
-        QFile::remove(m_audioTemp);
+    if (removeTemps) {
+        if (!m_videoTemp.isEmpty())
+            QFile::remove(m_videoTemp);
+        if (!m_audioTemp.isEmpty())
+            QFile::remove(m_audioTemp);
+        m_videoTemp.clear();
+        m_audioTemp.clear();
+    }
 
-    m_videoTemp.clear();
-    m_audioTemp.clear();
     m_lastFrame = QImage();
 }

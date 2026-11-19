@@ -47,6 +47,7 @@ public:
                                 FormatsProvider formatsProvider = {},
                                 ControlsProvider controlsProvider = {},
                                 ControlApplyHandler controlApplyHandler = {},
+                                const QSize &canvasSize = QSize(),
                                 QWidget *parent = nullptr);
     ~VideoDevicePropertiesDialog() override;
 
@@ -78,6 +79,7 @@ private:
     bool m_recording = false;
     bool m_updating = false;
     int m_outputFps = 30;
+    QSize m_canvasSize;
     ApplyHandler m_applyHandler;
     FormatsProvider m_formatsProvider;
     ControlsProvider m_controlsProvider;
@@ -89,8 +91,8 @@ private:
     QComboBox *m_resolution = nullptr;
     QComboBox *m_pixelFormat = nullptr;
     QComboBox *m_fps = nullptr;
-    QLabel *m_devicePathLabel = nullptr;
     QLabel *m_summary = nullptr;
+    QLabel *m_relationship = nullptr;
     QLabel *m_status = nullptr;
     Button *m_defaultsButton = nullptr;
     Button *m_controlsButton = nullptr;

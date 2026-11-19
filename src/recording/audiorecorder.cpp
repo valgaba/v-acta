@@ -167,6 +167,13 @@ bool AudioRecorder::startRecording(const QString &wavPath, QString *error)
     }
 
     writeHeader();
+    if (m_file.error() != QFileDevice::NoError) {
+        m_file.close();
+        if (error)
+            *error = tr("No se pudo escribir la cabecera del archivo de audio temporal.");
+        return false;
+    }
+
     m_recording = true;
     return true;
 }
@@ -369,16 +376,28 @@ void AudioRecorder::finalize()
     if (!m_file.isOpen())
         return;
 
+    if (m_dataBytes.load() > static_cast<qint64>(0xFFFFFFFFu - 36u)) {
+        emit errorOccurred(tr("El audio supera el tamaño máximo de un WAV de 32 bits."));
+        m_file.close();
+        return;
+    }
+
     const quint32 dataSize = static_cast<quint32>(m_dataBytes.load());
 
     QDataStream stream(&m_file);
     stream.setByteOrder(QDataStream::LittleEndian);
 
+    m_file.flush();
     m_file.seek(4);
     stream << quint32(36 + dataSize);
 
     m_file.seek(40);
     stream << dataSize;
+    m_file.flush();
+
+    if (m_file.error() != QFileDevice::NoError) {
+        emit errorOccurred(tr("No se pudo finalizar el archivo de audio temporal."));
+    }
 
     m_file.close();
 }

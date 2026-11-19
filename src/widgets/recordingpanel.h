@@ -1,6 +1,7 @@
 #ifndef RECORDINGPANEL_H
 #define RECORDINGPANEL_H
 
+#include "recording/storageestimator.h"
 #include "widgets/panel.h"
 
 class Button;
@@ -26,9 +27,12 @@ public:
     void setDeviceName(const QString &name);
     void setResolution(const QString &resolution);
     void setFps(int fps);
+    void setQuality(const QString &quality);
     void setStateText(const QString &text);
     void setLevels(float leftDb, float rightDb);
     void resetLevels();
+    void setStorageInfo(const StorageInfo &info);
+    void setCpuUsage(double percent);
 
 signals:
     void recordRequested();
@@ -47,6 +51,9 @@ private:
     QLabel *m_device = nullptr;
     QLabel *m_resolution = nullptr;
     QLabel *m_fps = nullptr;
+    QLabel *m_quality = nullptr;
+    QLabel *m_storageTime = nullptr;
+    QLabel *m_cpu = nullptr;
     VuMeter *m_vuMeter = nullptr;
     QTimer *m_blinkTimer = nullptr;
     bool m_captureAvailable = false;

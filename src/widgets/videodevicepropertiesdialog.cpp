@@ -1,5 +1,6 @@
 #include "widgets/videodevicepropertiesdialog.h"
 
+#include "capture/videoconfigurationservice.h"
 #include "capture/videodevicepropertiesservice.h"
 #include "capture/videodevicesettingsstore.h"
 #include "core/SettingsManager.h"
@@ -55,6 +56,7 @@ VideoDevicePropertiesDialog::VideoDevicePropertiesDialog(
     FormatsProvider formatsProvider,
     ControlsProvider controlsProvider,
     ControlApplyHandler controlApplyHandler,
+    const QSize &canvasSize,
     QWidget *parent)
     : DialogFrame(tr("Propiedades para '%1'").arg(device.name), parent),
       m_device(device),
@@ -63,6 +65,7 @@ VideoDevicePropertiesDialog::VideoDevicePropertiesDialog(
       m_initialFormat(currentFormat),
       m_currentFormat(currentFormat),
       m_recording(recording),
+      m_canvasSize(canvasSize),
       m_applyHandler(std::move(applyHandler)),
       m_formatsProvider(std::move(formatsProvider)),
       m_controlsProvider(std::move(controlsProvider)),
@@ -125,27 +128,25 @@ void VideoDevicePropertiesDialog::buildUi()
     m_resolution = new QComboBox(formHost);
     m_resolution->setObjectName(QStringLiteral("Combo"));
     m_resolution->setMinimumWidth(320);
-    form->addRow(tr("Resolución"), m_resolution);
+    form->addRow(tr("Resolución de entrada"), m_resolution);
 
     m_fps = new QComboBox(formHost);
     m_fps->setObjectName(QStringLiteral("Combo"));
-    form->addRow(tr("FPS"), m_fps);
+    form->addRow(tr("FPS de entrada"), m_fps);
 
     m_pixelFormat = new QComboBox(formHost);
     m_pixelFormat->setObjectName(QStringLiteral("Combo"));
-    form->addRow(tr("Formato de vídeo"), m_pixelFormat);
-
-    m_devicePathLabel = new QLabel(formHost);
-    m_devicePathLabel->setObjectName(QStringLiteral("SectionHint"));
-    m_devicePathLabel->setWordWrap(true);
-    m_devicePathLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_devicePathLabel->setText(m_devicePath);
-    form->addRow(tr("DevicePath"), m_devicePathLabel);
+    form->addRow(tr("Formato de entrada"), m_pixelFormat);
 
     m_summary = new QLabel(formHost);
     m_summary->setObjectName(QStringLiteral("SectionHint"));
     m_summary->setWordWrap(true);
-    form->addRow(tr("Selección"), m_summary);
+    form->addRow(tr("Entrada de cámara"), m_summary);
+
+    m_relationship = new QLabel(formHost);
+    m_relationship->setObjectName(QStringLiteral("VideoRelationship"));
+    m_relationship->setWordWrap(true);
+    form->addRow(tr("Relación con grabación"), m_relationship);
 
     auto *hint = new QLabel(
         tr("La vista previa usa la captura activa, sin abrir otra cámara. "
@@ -174,7 +175,7 @@ void VideoDevicePropertiesDialog::buildUi()
     m_defaultsButton->setFixedSize(104, 26);
     m_defaultsButton->setToolTip(
         tr("Selecciona el formato preferido de V-ACTA "
-           "(1920×1080 a 30 fps si la cámara lo admite)"));
+           "(1920×1080 a 25 fps si la cámara lo admite)"));
     buttons->addWidget(m_defaultsButton);
 
     m_controlsButton = new Button(this);
@@ -212,8 +213,12 @@ void VideoDevicePropertiesDialog::buildUi()
             accept();
     });
     connect(m_defaultsButton, &Button::clicked, this, [this]() {
-        const VideoFormatInfo format =
-            VideoDevicePropertiesService::defaultFormat(currentDevicePath());
+        VideoFormatInfo format =
+            VideoConfigurationService::recommendedInput(m_formats);
+        if (!format.isValid()) {
+            format = VideoDevicePropertiesService::defaultFormat(
+                currentDevicePath());
+        }
         if (format.isValid()) {
             setCurrentFormat(format);
             setStatus(tr("Formato preferido de V-ACTA seleccionado. "
@@ -266,7 +271,11 @@ void VideoDevicePropertiesDialog::buildUi()
         setStatus(tr("La cámara no ha devuelto ningún formato utilizable."), true);
     }
 
-    m_outputFps = qMax(1, SettingsManager::instance().config().recording.fps);
+    const int configuredOutputFps =
+        SettingsManager::instance().config().recording.fps;
+    m_outputFps = configuredOutputFps > 0
+        ? configuredOutputFps
+        : qMax(1, qRound(m_currentFormat.maxFrameRate));
     setCurrentFormat(m_currentFormat);
     refreshControlsButton();
 
@@ -335,7 +344,6 @@ void VideoDevicePropertiesDialog::reloadDevice(const QString &devicePath)
         : VideoDevicePropertiesService::formats(devicePath);
     if (m_formats.isEmpty())
         m_formats = VideoDevicePropertiesService::formats(devicePath);
-    m_devicePathLabel->setText(devicePath);
     setTitle(tr("Propiedades para '%1'").arg(info.name));
 
     if (m_formats.isEmpty()) {
@@ -666,6 +674,8 @@ void VideoDevicePropertiesDialog::updateSummary()
     const VideoFormatInfo format = selectedFormat();
     if (!format.isValid()) {
         m_summary->setText(tr("Sin selección."));
+        if (m_relationship)
+            m_relationship->clear();
         return;
     }
 
@@ -674,6 +684,23 @@ void VideoDevicePropertiesDialog::updateSummary()
             .arg(VideoDevicePropertiesService::resolutionText(format.resolution))
             .arg(format.pixelFormatName)
             .arg(format.fpsText()));
+
+    if (!m_relationship)
+        return;
+
+    const RecordingConfig recording =
+        SettingsManager::instance().config().recording;
+    const VideoOutputPlan plan = VideoConfigurationService::plan(
+        format, recording,
+        m_canvasSize.isValid() ? m_canvasSize : format.resolution);
+
+    QString text = plan.outputText + QLatin1Char('\n') + plan.statusText;
+    if (!plan.warningText.isEmpty())
+        text += QLatin1Char('\n') + plan.warningText;
+    m_relationship->setText(text);
+    m_relationship->setStyleSheet(
+        plan.matches ? QStringLiteral("color: #9ec79f;")
+                     : QStringLiteral("color: #d6b36a;"));
 }
 
 void VideoDevicePropertiesDialog::setStatus(const QString &text, bool error)

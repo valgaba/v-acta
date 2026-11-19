@@ -268,8 +268,8 @@ void enumerateControls(IBaseFilter *source,
             {VideoProcAmp_Sharpness, "Nitidez"},
             {VideoProcAmp_Gamma, "Gamma"},
             {VideoProcAmp_ColorEnable, "Color"},
-            {VideoProcAmp_WhiteBalance, "Balance de blancos"},
-            {VideoProcAmp_BacklightCompensation, "Compensación de contraluz"},
+            {VideoProcAmp_WhiteBalance, "Balance blancos"},
+            {VideoProcAmp_BacklightCompensation, "Contraluz"},
             {VideoProcAmp_Gain, "Ganancia"}
         };
 

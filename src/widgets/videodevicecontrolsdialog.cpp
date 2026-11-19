@@ -6,10 +6,10 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPoint>
 #include <QScrollArea>
-#include <QSignalBlocker>
 #include <QSlider>
-#include <QSpinBox>
+#include <QToolTip>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -27,20 +27,20 @@ VideoDeviceControlsDialog::VideoDeviceControlsDialog(
       m_applyHandler(std::move(applyHandler))
 {
     setObjectName(QStringLiteral("VideoDeviceControlsDialog"));
-    resize(820, 520);
+    resize(600, 350);
 
     auto *scroll = new QScrollArea(contentWidget());
     scroll->setObjectName(QStringLiteral("DeviceControlsScroll"));
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 
     auto *host = new QWidget;
     host->setObjectName(QStringLiteral("DeviceControlsForm"));
     auto *columns = new QHBoxLayout(host);
-    columns->setContentsMargins(6, 6, 6, 6);
-    columns->setSpacing(14);
+    columns->setContentsMargins(2, 1, 2, 1);
+    columns->setSpacing(2);
 
     if (m_controls.isEmpty()) {
         auto *hint = new QLabel(
@@ -52,16 +52,17 @@ VideoDeviceControlsDialog::VideoDeviceControlsDialog(
 
     for (const VideoControlInfo &control : m_controls) {
         auto *column = new QWidget(host);
-        column->setFixedWidth(112);
+        column->setFixedWidth(62);
         auto *layout = new QVBoxLayout(column);
         layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(5);
+        layout->setSpacing(0);
 
         auto *name = new QLabel(control.name, column);
-        name->setObjectName(QStringLiteral("SectionHint"));
+        name->setObjectName(QStringLiteral("ControlName"));
         name->setWordWrap(true);
-        name->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
-        name->setFixedHeight(38);
+        name->setAlignment(Qt::AlignHCenter | Qt::AlignVCenter);
+        name->setFixedHeight(30);
+        name->setToolTip(control.name);
         layout->addWidget(name);
 
         if (control.readOnly) {
@@ -85,52 +86,43 @@ VideoDeviceControlsDialog::VideoDeviceControlsDialog(
         slider->setSingleStep(qMax(1, control.step));
         slider->setPageStep(qMax(1, control.step * 10));
         slider->setValue(control.currentValue);
-        slider->setFixedSize(42, 210);
+        slider->setFixedSize(24, 150);
         slider->setEnabled(!m_recording && !control.automatic);
-
-        auto *spin = new QSpinBox(column);
-        spin->setRange(control.minimum, control.maximum);
-        spin->setSingleStep(qMax(1, control.step));
-        spin->setValue(control.currentValue);
-        spin->setFixedWidth(86);
-        spin->setEnabled(!m_recording && !control.automatic);
-
-        auto *automatic = new QCheckBox(tr("Auto"), column);
-        automatic->setChecked(control.automatic);
-        automatic->setEnabled(control.autoSupported && !m_recording);
-
-        connect(slider, &QSlider::valueChanged, spin, [spin](int value) {
-            const QSignalBlocker blocker(spin);
-            spin->setValue(value);
-        });
-        connect(spin, QOverload<int>::of(&QSpinBox::valueChanged), slider,
-                [slider](int value) {
-                    const QSignalBlocker blocker(slider);
-                    slider->setValue(value);
-                });
+        slider->setToolTip(QString::number(control.currentValue));
 
         const QString controlId = control.id;
+
+        connect(slider, &QSlider::valueChanged, this,
+                [slider](int value) {
+                    slider->setToolTip(QString::number(value));
+                    if (slider->isSliderDown()) {
+                        QToolTip::showText(
+                            slider->mapToGlobal(QPoint(slider->width() / 2, -2)),
+                            QString::number(value), slider);
+                    }
+                });
+
+        auto *autoBox = new QCheckBox(column);
+        autoBox->setChecked(control.automatic);
+        autoBox->setEnabled(control.autoSupported && !m_recording);
+        autoBox->setFixedSize(16, 16);
+        autoBox->setToolTip(tr("Modo automático"));
+        autoBox->setAccessibleName(tr("Modo automático"));
+
         connect(slider, &QSlider::sliderReleased, this,
-                [this, controlId, spin, automatic]() {
-                    applyControl(controlId, spin->value(),
-                                 automatic->isChecked());
+                [this, controlId, slider, autoBox]() {
+                    applyControl(controlId, slider->value(),
+                                 autoBox->isChecked());
                 });
-        connect(spin, &QSpinBox::editingFinished, this,
-                [this, controlId, spin, automatic]() {
-                    applyControl(controlId, spin->value(),
-                                 automatic->isChecked());
-                });
-        connect(automatic, &QCheckBox::toggled, this,
-                [this, controlId, spin, slider, automatic](bool checked) {
+        connect(autoBox, &QCheckBox::toggled, this,
+                [this, controlId, slider, autoBox](bool checked) {
                     slider->setEnabled(!m_recording && !checked);
-                    spin->setEnabled(!m_recording && !checked);
-                    applyControl(controlId, spin->value(), checked);
+                    applyControl(controlId, slider->value(), checked);
                 });
 
         layout->addWidget(slider, 0, Qt::AlignHCenter);
-        layout->addWidget(spin, 0, Qt::AlignHCenter);
         if (control.autoSupported)
-            layout->addWidget(automatic, 0, Qt::AlignHCenter);
+            layout->addWidget(autoBox, 0, Qt::AlignHCenter);
         layout->addStretch(1);
 
         columns->addWidget(column, 0, Qt::AlignTop);
@@ -140,7 +132,7 @@ VideoDeviceControlsDialog::VideoDeviceControlsDialog(
     scroll->setWidget(host);
     contentLayout()->addWidget(scroll, 1);
 
-    m_status = new QLabel(tr("Los cambios se aplican directamente a la cámara."),
+    m_status = new QLabel(tr("Los cambios se aplican al soltar el deslizador."),
                           contentWidget());
     m_status->setObjectName(QStringLiteral("SectionHint"));
     m_status->setWordWrap(true);

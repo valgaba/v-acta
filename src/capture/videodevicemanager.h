@@ -3,6 +3,7 @@
 
 #include "capture/videodeviceinfo.h"
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QList>
 #include <QObject>
@@ -11,6 +12,7 @@
 class DirectShowCaptureBackend;
 class IVideoCaptureBackend;
 class QtCaptureBackend;
+class QTimer;
 
 /* Fachada de captura de V-ACTA.
 
@@ -58,6 +60,9 @@ private:
     VideoFormatInfo m_activeFormat;
     QString m_backendDetails;
     bool m_useDirectShow = false;
+    QElapsedTimer m_lastFrameClock;
+    QTimer *m_watchdog = nullptr;
+    bool m_watchdogFired = false;
 };
 
 #endif // VIDEODEVICEMANAGER_H

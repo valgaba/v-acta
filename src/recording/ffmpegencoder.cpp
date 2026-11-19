@@ -50,11 +50,20 @@ bool FfmpegEncoder::start(const QString &ffmpegPath, const QString &outputPath,
     m_backpressureWaits = 0;
     m_convertedFrame = QImage();
     m_convertedKey = 0;
+    m_stderrLog.clear();
 
     m_process = new QProcess(this);
     m_process->setProgram(ffmpegPath);
     m_process->setArguments(buildArguments(outputPath, size, m_fps, format, codec, quality));
     m_process->setProcessChannelMode(QProcess::SeparateChannels);
+    connect(m_process, &QProcess::readyReadStandardError, this, [this]() {
+        // Drenar stderr continuamente: un pipe lleno bloquearia a FFmpeg.
+        if (!m_process)
+            return;
+        m_stderrLog += QString::fromUtf8(m_process->readAllStandardError());
+        if (m_stderrLog.size() > 16384)
+            m_stderrLog = m_stderrLog.right(16384);
+    });
 
     m_process->start();
     if (!m_process->waitForStarted(5000)) {
@@ -73,12 +82,13 @@ bool FfmpegEncoder::writeFrame(const QImage &image)
     if (!m_process || m_process->state() != QProcess::Running)
         return false;
 
-    // No se descartan fotogramas en silencio: si el proceso va retrasado se
-    // espera un poco a que consuma la cola. El ritmo real lo controla
-    // RecordingController duplicando el ultimo fotograma.
-    if (m_process->bytesToWrite() > 32 * 1024 * 1024) {
+    // Cola acotada: si FFmpeg no puede consumir, no se permite que la memoria
+    // del proceso crezca sin limite durante una sesion de varias horas.
+    if (m_process->bytesToWrite() > 128 * 1024 * 1024) {
         ++m_backpressureWaits;
-        m_process->waitForBytesWritten(20);
+        m_process->waitForBytesWritten(200);
+        if (m_process->bytesToWrite() > 128 * 1024 * 1024)
+            return false;
     }
 
     QImage frame;
@@ -100,19 +110,31 @@ bool FfmpegEncoder::writeFrame(const QImage &image)
     const int lineBytes = m_size.width() * 4;
 
     if (frame.bytesPerLine() == lineBytes) {
-        const qint64 written = m_process->write(
-            reinterpret_cast<const char *>(frame.constBits()),
-            static_cast<qint64>(lineBytes) * m_size.height());
-        return written >= 0;
+        return writeBuffer(reinterpret_cast<const char *>(frame.constBits()),
+                           static_cast<qint64>(lineBytes) * m_size.height());
     }
 
     for (int row = 0; row < m_size.height(); ++row) {
-        const qint64 written = m_process->write(
-            reinterpret_cast<const char *>(frame.constScanLine(row)), lineBytes);
-        if (written < 0)
+        if (!writeBuffer(
+                reinterpret_cast<const char *>(frame.constScanLine(row)),
+                lineBytes)) {
             return false;
+        }
     }
 
+    return true;
+}
+
+bool FfmpegEncoder::writeBuffer(const char *data, qint64 size)
+{
+    qint64 writtenTotal = 0;
+    while (writtenTotal < size) {
+        const qint64 written = m_process->write(
+            data + writtenTotal, size - writtenTotal);
+        if (written <= 0)
+            return false;
+        writtenTotal += written;
+    }
     return true;
 }
 
@@ -123,7 +145,7 @@ bool FfmpegEncoder::finish(QString *error)
 
     m_process->closeWriteChannel();
 
-    if (!m_process->waitForFinished(20000)) {
+    if (!m_process->waitForFinished(120000)) {
         if (error)
             *error = tr("FFmpeg no terminó a tiempo.");
         m_process->kill();
@@ -137,12 +159,15 @@ bool FfmpegEncoder::finish(QString *error)
         && m_process->exitCode() == 0;
 
     if (!ok && error) {
-        const QString stderrText = QString::fromUtf8(m_process->readAllStandardError()).trimmed();
+        const QString stderrText =
+            (m_stderrLog + QString::fromUtf8(m_process->readAllStandardError()))
+                .trimmed();
         *error = stderrText.isEmpty()
             ? tr("FFmpeg terminó con un error.")
             : stderrText;
     }
 
+    m_stderrLog.clear();
     delete m_process;
     m_process = nullptr;
     return ok;
@@ -191,7 +216,8 @@ QStringList FfmpegEncoder::buildArguments(const QString &outputPath, const QSize
          << QStringLiteral("-s") << QStringLiteral("%1x%2").arg(size.width()).arg(size.height())
          << QStringLiteral("-r") << QString::number(fps)
          << QStringLiteral("-i") << QStringLiteral("pipe:0")
-         << QStringLiteral("-an");
+         << QStringLiteral("-an")
+         << QStringLiteral("-flush_packets") << QStringLiteral("1");
 
     if (codec == QLatin1String("h265")) {
         args << QStringLiteral("-c:v") << QStringLiteral("libx265")
@@ -210,9 +236,10 @@ QStringList FfmpegEncoder::buildArguments(const QString &outputPath, const QSize
              << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p");
     }
 
-    if (format == QLatin1String("mp4") || format == QLatin1String("mov"))
-        args << QStringLiteral("-movflags") << QStringLiteral("+faststart");
-
+    // Sin +faststart: evita reescribir todo el archivo al cerrar una
+    // grabacion de horas y reduce el riesgo de quedarse sin espacio o
+    // abortar durante la segunda pasada. El MP4 queda con el indice al final,
+    // que es valido para reproduccion local.
     args << outputPath;
     return args;
 }

@@ -13,68 +13,85 @@
 
 RecordingPanel::RecordingPanel(QWidget *parent) : Panel(tr("Grabación"), parent)
 {
-    setMinimumHeight(104);
+    setMinimumHeight(64);
     bodyLayout()->setContentsMargins(0, 0, 0, 0);
     bodyLayout()->setSpacing(0);
 
     auto *bar = new QWidget(this);
-    auto *layout = new QHBoxLayout(bar);
-    layout->setContentsMargins(12, 6, 12, 6);
-    layout->setSpacing(10);
+    auto *row = new QHBoxLayout(bar);
+    row->setContentsMargins(6, 3, 6, 3);
+    row->setSpacing(4);
 
     m_record = new Button(bar);
     m_record->setObjectName(QStringLiteral("RecordButton"));
     setRecordIcon(QStringLiteral("rec.svg"));
-    m_record->setIconSize(QSize(20, 20));
-    m_record->setFixedSize(38, 28);
+    m_record->setIconSize(QSize(18, 18));
+    m_record->setFixedSize(36, 26);
     m_record->setToolTip(tr("Iniciar grabación"));
     m_record->setAccessibleName(m_record->toolTip());
-    layout->addWidget(m_record);
+    row->addWidget(m_record);
 
     m_pause = new Button(bar);
     m_pause->setObjectName(QStringLiteral("PauseButton"));
     m_pause->SetIcon(QStringLiteral("Pause.svg"));
-    m_pause->setIconSize(QSize(16, 16));
-    m_pause->setFixedSize(32, 26);
+    m_pause->setIconSize(QSize(14, 14));
+    m_pause->setFixedSize(30, 24);
     m_pause->setToolTip(tr("Pausar grabación"));
     m_pause->setAccessibleName(m_pause->toolTip());
-    layout->addWidget(m_pause);
+    row->addWidget(m_pause);
 
     m_stop = new Button(bar);
     m_stop->setObjectName(QStringLiteral("StopButton"));
     m_stop->SetIcon(QStringLiteral("Stop.svg"));
-    m_stop->setIconSize(QSize(20, 20));
-    m_stop->setFixedSize(36, 28);
+    m_stop->setIconSize(QSize(18, 18));
+    m_stop->setFixedSize(34, 26);
     m_stop->setToolTip(tr("Detener grabación"));
     m_stop->setAccessibleName(m_stop->toolTip());
-    layout->addWidget(m_stop);
+    row->addWidget(m_stop);
 
     m_time = new QLabel(QStringLiteral("00:00:00"), bar);
     m_time->setObjectName(QStringLiteral("RecordingTime"));
-    layout->addWidget(m_time);
+    m_time->setMinimumWidth(84);
+    row->addWidget(m_time);
 
     m_state = new QLabel(tr("Sin captura"), bar);
     m_state->setObjectName(QStringLiteral("RecordingState"));
-    layout->addWidget(m_state);
+    row->addWidget(m_state);
 
     m_vuMeter = new VuMeter(bar);
-    m_vuMeter->setFixedWidth(150);
+    m_vuMeter->setFixedWidth(140);
     m_vuMeter->setDecibelScale(true);
     m_vuMeter->setToolTip(tr("Nivel de audio de la grabación"));
-    layout->addWidget(m_vuMeter);
+    row->addWidget(m_vuMeter);
 
-    layout->addStretch(1);
+    m_device = new QLabel(tr("Dispositivo: —"), bar);
+    m_device->setObjectName(QStringLiteral("RecordingInfo"));
+    m_device->setMaximumWidth(190);
+    row->addWidget(m_device);
 
-    const auto addInfo = [this, layout](QLabel **target, const QString &text) {
-        auto *label = new QLabel(text, this);
-        label->setObjectName(QStringLiteral("RecordingInfo"));
-        *target = label;
-        layout->addWidget(label);
-    };
+    m_resolution = new QLabel(tr("Resolución: —"), bar);
+    m_resolution->setObjectName(QStringLiteral("RecordingInfo"));
+    row->addWidget(m_resolution);
 
-    addInfo(&m_device, tr("Dispositivo: —"));
-    addInfo(&m_resolution, tr("Resolución: —"));
-    addInfo(&m_fps, tr("FPS: —"));
+    m_fps = new QLabel(tr("FPS: —"), bar);
+    m_fps->setObjectName(QStringLiteral("RecordingInfo"));
+    row->addWidget(m_fps);
+
+    m_quality = new QLabel(tr("Calidad: —"), bar);
+    m_quality->setObjectName(QStringLiteral("RecordingInfo"));
+    row->addWidget(m_quality);
+
+    row->addStretch(1);
+
+    m_storageTime = new QLabel(tr("ALMACENAMIENTO: —"), bar);
+    m_storageTime->setObjectName(QStringLiteral("StorageTime"));
+    m_storageTime->setToolTip(tr("Espacio libre y tiempo estimado de grabación"));
+    row->addWidget(m_storageTime);
+
+    m_cpu = new QLabel(tr("CPU: —"), bar);
+    m_cpu->setObjectName(QStringLiteral("StorageCpu"));
+    m_cpu->setToolTip(tr("Uso total de CPU del sistema"));
+    row->addWidget(m_cpu);
 
     bodyLayout()->addWidget(bar);
 
@@ -141,13 +158,17 @@ void RecordingPanel::setRecording(bool recording)
 
 void RecordingPanel::setPaused(bool paused)
 {
-    m_state->setText(paused ? tr("En pausa") : (m_recording ? tr("Grabando") : tr("Detenido")));
-    m_pause->SetIcon(paused ? QStringLiteral("Play.svg") : QStringLiteral("Pause.svg"));
-    m_pause->setToolTip(paused ? tr("Reanudar grabación") : tr("Pausar grabación"));
+    m_state->setText(paused ? tr("En pausa")
+                            : (m_recording ? tr("Grabando") : tr("Detenido")));
+    m_pause->SetIcon(paused ? QStringLiteral("Play.svg")
+                            : QStringLiteral("Pause.svg"));
+    m_pause->setToolTip(paused ? tr("Reanudar grabación")
+                               : tr("Pausar grabación"));
     m_pause->setAccessibleName(m_pause->toolTip());
 
     if (m_recording) {
-        m_record->setToolTip(paused ? tr("Grabación en pausa") : tr("Grabando"));
+        m_record->setToolTip(paused ? tr("Grabación en pausa")
+                                    : tr("Grabando"));
         m_record->setAccessibleName(m_record->toolTip());
 
         if (paused) {
@@ -179,22 +200,111 @@ void RecordingPanel::setElapsed(qint64 milliseconds)
 
 void RecordingPanel::setDeviceName(const QString &name)
 {
-    m_device->setText(tr("Dispositivo: %1").arg(name.isEmpty() ? QStringLiteral("—") : name));
+    m_device->setText(tr("Dispositivo: %1")
+                          .arg(name.isEmpty() ? QStringLiteral("—") : name));
+    m_device->setToolTip(name);
 }
 
 void RecordingPanel::setResolution(const QString &resolution)
 {
-    m_resolution->setText(tr("Resolución: %1").arg(resolution.isEmpty() ? QStringLiteral("—") : resolution));
+    m_resolution->setText(resolution.isEmpty() ? QStringLiteral("—")
+                                               : resolution);
+    m_resolution->setToolTip(tr("Resolución de salida"));
 }
 
 void RecordingPanel::setFps(int fps)
 {
-    m_fps->setText(tr("FPS: %1").arg(fps > 0 ? QString::number(fps) : QStringLiteral("—")));
+    m_fps->setText(fps > 0 ? QStringLiteral("%1 FPS").arg(fps)
+                           : QStringLiteral("—"));
+    m_fps->setToolTip(tr("FPS de salida"));
 }
 
 void RecordingPanel::setStateText(const QString &text)
 {
     m_state->setText(text);
+}
+
+void RecordingPanel::setQuality(const QString &quality)
+{
+    if (!m_quality)
+        return;
+
+    QString label = quality;
+    if (quality == QLatin1String("alta"))
+        label = tr("Alta");
+    else if (quality == QLatin1String("media"))
+        label = tr("Media");
+    else if (quality == QLatin1String("baja"))
+        label = tr("Baja");
+
+    m_quality->setText(tr("Calidad: %1")
+                           .arg(label.isEmpty() ? QStringLiteral("—") : label));
+}
+
+void RecordingPanel::setStorageInfo(const StorageInfo &info)
+{
+    if (!m_storageTime)
+        return;
+
+    if (!info.valid) {
+        m_storageTime->setText(tr("ALMACENAMIENTO: —"));
+        m_storageTime->setStyleSheet(QStringLiteral("color: #e6a0a0;"));
+        m_storageTime->setToolTip(info.message);
+        return;
+    }
+
+    const auto formatBytes = [](quint64 bytes) -> QString {
+        const double gb = static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0);
+        if (gb >= 1024.0)
+            return QStringLiteral("%1 TB").arg(gb / 1024.0, 0, 'f', 1);
+        if (gb >= 1.0)
+            return QStringLiteral("%1 GB").arg(gb, 0, 'f', 1);
+        const double mb = static_cast<double>(bytes) / (1024.0 * 1024.0);
+        return QStringLiteral("%1 MB").arg(mb, 0, 'f', 0);
+    };
+
+    const auto formatDuration = [](qint64 seconds) -> QString {
+        if (seconds <= 0)
+            return QStringLiteral("0 min");
+        const qint64 hours = seconds / 3600;
+        const qint64 minutes = (seconds % 3600) / 60;
+        if (hours >= 10)
+            return QStringLiteral("%1 h").arg(hours);
+        if (hours > 0)
+            return QStringLiteral("%1 h %2 min").arg(hours).arg(minutes);
+        if (minutes > 0)
+            return QStringLiteral("%1 min").arg(minutes);
+        return QStringLiteral("%1 s").arg(seconds);
+    };
+
+    QString text = tr("ALMACENAMIENTO: %1 · ≈ %2")
+                       .arg(formatBytes(info.freeBytes),
+                            formatDuration(info.secondsRemaining));
+    if (info.measured)
+        text += tr(" (actual)");
+    m_storageTime->setText(text);
+
+    QString color = QStringLiteral("#9ec79f");
+    if (info.state == StorageState::Warning)
+        color = QStringLiteral("#d6b36a");
+    else if (info.state == StorageState::Critical
+             || info.state == StorageState::Error)
+        color = QStringLiteral("#e6a0a0");
+    m_storageTime->setStyleSheet(QStringLiteral("color: %1;").arg(color));
+    m_storageTime->setToolTip(info.message);
+}
+
+void RecordingPanel::setCpuUsage(double percent)
+{
+    if (!m_cpu)
+        return;
+
+    if (percent < 0.0) {
+        m_cpu->setText(tr("CPU: —"));
+        return;
+    }
+
+    m_cpu->setText(tr("CPU: %1 %").arg(qRound(percent)));
 }
 
 void RecordingPanel::setLevels(float leftDb, float rightDb)

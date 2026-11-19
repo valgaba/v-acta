@@ -1,5 +1,6 @@
 #include "widgets/optionsdialog.h"
 #include "widgets/button.h"
+#include "capture/videoconfigurationservice.h"
 
 #include <QAudioDevice>
 #include <QCheckBox>
@@ -14,16 +15,33 @@
 #include <QLineEdit>
 #include <QMediaDevices>
 #include <QMessageBox>
+#include <QScrollArea>
+#include <QSet>
 #include <QSize>
 #include <QSlider>
 #include <QSpinBox>
 #include <QVBoxLayout>
 #include <QWidget>
 
-OptionsDialog::OptionsDialog(QWidget *parent) : DialogFrame(tr("Opciones"), parent)
+OptionsDialog::OptionsDialog(QWidget *parent, const VideoFormatInfo &inputFormat,
+                             const QSize &canvasSize)
+    : DialogFrame(tr("Opciones"), parent),
+      m_inputFormat(inputFormat),
+      m_canvasSize(canvasSize)
 {
     setObjectName(QStringLiteral("OptionsDialog"));
-    resize(600, 620);
+    resize(620, 700);
+
+    auto *scroll = new QScrollArea(contentWidget());
+    scroll->setObjectName(QStringLiteral("OptionsScroll"));
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+
+    auto *formHost = new QWidget;
+    formHost->setObjectName(QStringLiteral("OptionsForm"));
+    auto *formLayout = new QVBoxLayout(formHost);
+    formLayout->setContentsMargins(0, 0, 0, 0);
+    formLayout->setSpacing(8);
 
     // -------------------------------------------------------------------------
     // Audio
@@ -80,13 +98,39 @@ OptionsDialog::OptionsDialog(QWidget *parent) : DialogFrame(tr("Opciones"), pare
     audioForm->addRow(tr("Desfase de audio"), m_offset);
 
     audioLayout->addLayout(audioForm);
-    contentLayout()->addWidget(audioSection);
+    formLayout->addWidget(audioSection);
+
+    // -------------------------------------------------------------------------
+    // Camara (entrada)
+    // -------------------------------------------------------------------------
+    QVBoxLayout *inputLayout = nullptr;
+    QWidget *inputSection = createSection(tr("Cámara (entrada)"), &inputLayout);
+
+    m_inputSummary = new QLabel(inputSection);
+    m_inputSummary->setObjectName(QStringLiteral("VideoInputSummary"));
+    m_inputSummary->setWordWrap(true);
+    inputLayout->addWidget(m_inputSummary);
+
+    m_inputDetails = new QLabel(inputSection);
+    m_inputDetails->setObjectName(QStringLiteral("SectionHint"));
+    m_inputDetails->setWordWrap(true);
+    inputLayout->addWidget(m_inputDetails);
+
+    auto *inputHint = new QLabel(
+        tr("La resolución, los FPS y el formato de entrada se cambian en "
+           "Propiedades de la cámara. Aquí solo se muestra el formato efectivo."),
+        inputSection);
+    inputHint->setObjectName(QStringLiteral("SectionHint"));
+    inputHint->setWordWrap(true);
+    inputLayout->addWidget(inputHint);
+    formLayout->addWidget(inputSection);
 
     // -------------------------------------------------------------------------
     // Grabacion
     // -------------------------------------------------------------------------
     QVBoxLayout *recordingLayout = nullptr;
-    QWidget *recordingSection = createSection(tr("Grabación"), &recordingLayout);
+    QWidget *recordingSection = createSection(tr("Grabación (salida)"),
+                                              &recordingLayout);
 
     auto *recordingForm = new QFormLayout;
     recordingForm->setHorizontalSpacing(12);
@@ -112,22 +156,35 @@ OptionsDialog::OptionsDialog(QWidget *parent) : DialogFrame(tr("Opciones"), pare
     m_quality->addItem(tr("Baja"), QStringLiteral("baja"));
     recordingForm->addRow(tr("Calidad"), m_quality);
 
+    m_qualityHint = new QLabel(recordingSection);
+    m_qualityHint->setObjectName(QStringLiteral("SectionHint"));
+    m_qualityHint->setWordWrap(true);
+    recordingForm->addRow(m_qualityHint);
+
     m_resolution = new QComboBox(recordingSection);
     m_resolution->setObjectName(QStringLiteral("Combo"));
-    m_resolution->addItem(tr("Original"), QStringLiteral("original"));
-    m_resolution->addItem(QStringLiteral("1920 x 1080"), QStringLiteral("1920x1080"));
-    m_resolution->addItem(QStringLiteral("1280 x 720"), QStringLiteral("1280x720"));
-    m_resolution->addItem(QStringLiteral("854 x 480"), QStringLiteral("854x480"));
-    recordingForm->addRow(tr("Resolución"), m_resolution);
+    recordingForm->addRow(tr("Resolución de salida"), m_resolution);
 
     m_fps = new QComboBox(recordingSection);
     m_fps->setObjectName(QStringLiteral("Combo"));
-    m_fps->addItem(QStringLiteral("24"), 24);
-    m_fps->addItem(QStringLiteral("25"), 25);
-    m_fps->addItem(QStringLiteral("30"), 30);
-    m_fps->addItem(QStringLiteral("50"), 50);
-    m_fps->addItem(QStringLiteral("60"), 60);
-    recordingForm->addRow(tr("FPS"), m_fps);
+    recordingForm->addRow(tr("FPS de salida"), m_fps);
+
+    m_relationship = new QLabel(recordingSection);
+    m_relationship->setObjectName(QStringLiteral("VideoRelationship"));
+    m_relationship->setWordWrap(true);
+    recordingForm->addRow(m_relationship);
+
+    auto *recommendRow = new QHBoxLayout;
+    recommendRow->setContentsMargins(0, 0, 0, 0);
+    m_recommended = new Button(recordingSection);
+    m_recommended->setText(tr("Configuración recomendada"));
+    m_recommended->setFixedHeight(26);
+    m_recommended->setToolTip(
+        tr("Usa la resolución y los FPS de entrada, calidad alta y H.264. "
+           "No cambia el formato de la cámara."));
+    recommendRow->addWidget(m_recommended);
+    recommendRow->addStretch(1);
+    recordingForm->addRow(recommendRow);
 
     auto *directoryRow = new QWidget(recordingSection);
     auto *directoryLayout = new QHBoxLayout(directoryRow);
@@ -154,9 +211,11 @@ OptionsDialog::OptionsDialog(QWidget *parent) : DialogFrame(tr("Opciones"), pare
     recordingForm->addRow(tr("Prefijo del archivo"), m_prefix);
 
     recordingLayout->addLayout(recordingForm);
-    contentLayout()->addWidget(recordingSection);
+    formLayout->addWidget(recordingSection);
 
-    contentLayout()->addStretch(1);
+    formLayout->addStretch(1);
+    scroll->setWidget(formHost);
+    contentLayout()->addWidget(scroll, 1);
 
     // -------------------------------------------------------------------------
     // Botonera
@@ -193,7 +252,25 @@ OptionsDialog::OptionsDialog(QWidget *parent) : DialogFrame(tr("Opciones"), pare
     });
     connect(m_format, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         populateCodecs();
+        updateQualityHint();
+        updateRelationship();
     });
+    connect(m_codec, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) {
+                updateQualityHint();
+                updateRelationship();
+            });
+    connect(m_quality, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) {
+                updateQualityHint();
+                updateRelationship();
+            });
+    connect(m_resolution, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, [this](int) { updateRelationship(); });
+    connect(m_fps, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) { updateRelationship(); });
+    connect(m_recommended, &Button::clicked, this,
+            &OptionsDialog::applyRecommendedOutput);
 
     loadFromSettings();
 }
@@ -232,6 +309,165 @@ void OptionsDialog::populateAudioDevices()
     m_audioSource->setCurrentIndex(index >= 0 ? index : 0);
 }
 
+void OptionsDialog::populateResolutionChoices()
+{
+    const QString previous = m_resolution->currentData().toString();
+    m_resolution->clear();
+    m_resolution->addItem(tr("Igual que la entrada"), QStringLiteral("input"));
+    m_resolution->addItem(tr("Lienzo de composición (heredado)"),
+                          QStringLiteral("original"));
+
+    const QList<QSize> sizes = {
+        QSize(1920, 1080), QSize(1280, 720), QSize(854, 480)
+    };
+    QSet<QString> seen;
+    seen.insert(QStringLiteral("input"));
+    seen.insert(QStringLiteral("original"));
+
+    if (m_inputFormat.resolution.isValid()) {
+        const QString key = QStringLiteral("%1x%2")
+                                .arg(m_inputFormat.resolution.width())
+                                .arg(m_inputFormat.resolution.height());
+        if (!seen.contains(key)) {
+            seen.insert(key);
+            m_resolution->addItem(
+                tr("%1 × %2 (entrada)")
+                    .arg(m_inputFormat.resolution.width())
+                    .arg(m_inputFormat.resolution.height()),
+                key);
+        }
+    }
+
+    for (const QSize &size : sizes) {
+        const QString key = QStringLiteral("%1x%2")
+                                .arg(size.width())
+                                .arg(size.height());
+        if (seen.contains(key))
+            continue;
+        seen.insert(key);
+        m_resolution->addItem(
+            QStringLiteral("%1 × %2").arg(size.width()).arg(size.height()),
+            key);
+    }
+
+    int index = m_resolution->findData(previous);
+    if (index < 0)
+        index = m_resolution->findData(m_config.recording.resolution);
+    if (index < 0)
+        index = 0;
+    m_resolution->setCurrentIndex(index);
+}
+
+void OptionsDialog::populateFpsChoices()
+{
+    const int previous = m_fps->currentData().toInt();
+    m_fps->clear();
+    m_fps->addItem(tr("Igual que la entrada"), 0);
+
+    const QList<int> rates = {24, 25, 30, 50, 60};
+    QSet<int> seen;
+    seen.insert(0);
+    for (int rate : rates) {
+        if (seen.contains(rate))
+            continue;
+        seen.insert(rate);
+        m_fps->addItem(QString::number(rate), rate);
+    }
+
+    const int inputFps = m_inputFormat.maxFrameRate > 0.0f
+        ? qRound(m_inputFormat.maxFrameRate)
+        : 0;
+    if (inputFps > 0 && !seen.contains(inputFps)) {
+        m_fps->addItem(tr("%1 (entrada)").arg(inputFps), inputFps);
+    }
+
+    int index = m_fps->findData(previous);
+    if (index < 0)
+        index = m_fps->findData(m_config.recording.fps);
+    if (index < 0)
+        index = 0;
+    m_fps->setCurrentIndex(index);
+}
+
+void OptionsDialog::updateInputSummary()
+{
+    if (!m_inputFormat.isValid() || !m_inputFormat.resolution.isValid()) {
+        m_inputSummary->setText(
+            tr("No hay una cámara activa con formato confirmado."));
+        m_inputDetails->setText(
+            tr("Selecciona una cámara y aplica un formato en sus Propiedades."));
+        return;
+    }
+
+    const int fps = qRound(m_inputFormat.maxFrameRate);
+    m_inputSummary->setText(
+        tr("Entrada de cámara: %1 × %2 — %3 FPS")
+            .arg(m_inputFormat.resolution.width())
+            .arg(m_inputFormat.resolution.height())
+            .arg(fps));
+    m_inputDetails->setText(
+        tr("Formato de píxel: %1\n"
+           "Espacio de color y rango: no expuesto por el backend de captura.")
+            .arg(m_inputFormat.pixelFormatName.isEmpty()
+                     ? tr("no expuesto")
+                     : m_inputFormat.pixelFormatName));
+}
+
+void OptionsDialog::updateRelationship()
+{
+    RecordingConfig recording = m_config.recording;
+    recording.resolution = m_resolution->currentData().toString();
+    recording.fps = m_fps->currentData().toInt();
+    recording.codec = m_codec->currentData().toString();
+    recording.quality = m_quality->currentData().toString();
+
+    const QSize canvas = m_canvasSize.isValid()
+        ? m_canvasSize
+        : (m_inputFormat.resolution.isValid() ? m_inputFormat.resolution
+                                              : QSize(1920, 1080));
+    const VideoOutputPlan plan = VideoConfigurationService::plan(
+        m_inputFormat, recording, canvas);
+
+    QString text = plan.entryText + QLatin1Char('\n') + plan.outputText
+        + QLatin1Char('\n') + plan.statusText;
+    if (!plan.warningText.isEmpty())
+        text += QLatin1Char('\n') + plan.warningText;
+
+    m_relationship->setText(text);
+    m_relationship->setStyleSheet(
+        plan.matches ? QStringLiteral("color: #9ec79f;")
+                     : QStringLiteral("color: #d6b36a;"));
+}
+
+void OptionsDialog::updateQualityHint()
+{
+    m_qualityHint->setText(VideoConfigurationService::qualityDescription(
+        m_codec->currentData().toString(),
+        m_quality->currentData().toString()));
+}
+
+void OptionsDialog::applyRecommendedOutput()
+{
+    const int inputIndex = m_resolution->findData(QStringLiteral("input"));
+    if (inputIndex >= 0)
+        m_resolution->setCurrentIndex(inputIndex);
+
+    const int inputFpsIndex = m_fps->findData(0);
+    if (inputFpsIndex >= 0)
+        m_fps->setCurrentIndex(inputFpsIndex);
+
+    const int highIndex = m_quality->findData(QStringLiteral("alta"));
+    if (highIndex >= 0)
+        m_quality->setCurrentIndex(highIndex);
+
+    const int h264Index = m_codec->findData(QStringLiteral("h264"));
+    if (h264Index >= 0)
+        m_codec->setCurrentIndex(h264Index);
+
+    updateQualityHint();
+    updateRelationship();
+}
+
 void OptionsDialog::populateCodecs()
 {
     const QString format = m_format->currentData().toString();
@@ -255,6 +491,16 @@ void OptionsDialog::loadFromSettings()
 {
     m_config = SettingsManager::instance().config();
 
+    if (!m_inputFormat.isValid()) {
+        m_inputFormat = VideoConfigurationService::savedInputFormat(
+            m_config.video.deviceId);
+    }
+    if (!m_inputFormat.isValid()) {
+        m_inputFormat.resolution = QSize(1920, 1080);
+        m_inputFormat.minFrameRate = 30.0f;
+        m_inputFormat.maxFrameRate = 30.0f;
+    }
+
     populateAudioDevices();
     m_sampleRate->setCurrentIndex(m_sampleRate->findData(m_config.audio.sampleRate));
     m_channels->setCurrentIndex(m_channels->findData(m_config.audio.channels));
@@ -269,6 +515,9 @@ void OptionsDialog::loadFromSettings()
     const int qualityIndex = m_quality->findData(m_config.recording.quality);
     m_quality->setCurrentIndex(qualityIndex >= 0 ? qualityIndex : 0);
 
+    populateResolutionChoices();
+    populateFpsChoices();
+
     const int resolutionIndex = m_resolution->findData(m_config.recording.resolution);
     m_resolution->setCurrentIndex(resolutionIndex >= 0 ? resolutionIndex : 0);
 
@@ -277,6 +526,10 @@ void OptionsDialog::loadFromSettings()
 
     m_directory->setText(QDir::toNativeSeparators(m_config.recording.directory));
     m_prefix->setText(m_config.recording.fileNamePrefix);
+
+    updateInputSummary();
+    updateQualityHint();
+    updateRelationship();
 }
 
 bool OptionsDialog::saveToSettings()

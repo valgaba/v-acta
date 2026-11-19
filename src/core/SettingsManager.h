@@ -55,8 +55,8 @@ struct RecordingConfig
     QString quality = QStringLiteral("alta");
     QString directory;
     QString fileNamePrefix = QStringLiteral("V-ACTA");
-    int fps = 30;
-    QString resolution = QStringLiteral("original");
+    int fps = 0;
+    QString resolution = QStringLiteral("input");
 };
 
 struct AppConfig
