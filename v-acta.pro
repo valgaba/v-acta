@@ -58,6 +58,7 @@ SOURCES += \
     src/recording/audiorecorder.cpp \
     src/recording/recordingcontroller.cpp \
     src/recording/recordingdiagnostics.cpp \
+    src/recording/recordingrecovery.cpp \
     src/recording/storageestimator.cpp \
     src/widgets/frame.cpp \
     src/widgets/button.cpp \
@@ -99,6 +100,8 @@ HEADERS += \
     src/recording/audiorecorder.h \
     src/recording/recordingcontroller.h \
     src/recording/recordingdiagnostics.h \
+    src/recording/recordingrecovery.h \
+    src/recording/processwaiter.h \
     src/recording/storageestimator.h \
     src/widgets/frame.h \
     src/widgets/button.h \

@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QSize>
 #include <QString>
+#include <QStringList>
 
 class AudioRecorder;
 class CompositionView;
@@ -32,11 +33,21 @@ public:
     bool isRecording() const;
     bool isPaused() const;
     QString lastLogPath() const;
+    QString lastFinishNotice() const;
+    /* Falso si el cierre no pudo producir un archivo con todos los componentes
+       previstos (audio ausente, duracion distinta, mezcla fallida...). */
+    bool lastFinishComplete() const;
     void setCaptureBackendName(const QString &backendName);
     void setInputFormat(const VideoFormatInfo &format);
 
+    /* Detiene la grabacion en curso por un fallo real (camara, audio,
+       codificador). El archivo se cierra igualmente y el motivo se muestra al
+       usuario, en lugar de continuar grabando sin un componente esencial. */
+    void stopWithReason(const QString &reason);
+
     bool refreshAudioMonitor(QString *error = nullptr);
     void stopAudioMonitor();
+    void setAudioVolume(int volume);
 
     static bool isAvailable();
     static QString ffmpegPath();
@@ -57,10 +68,17 @@ signals:
     void frameDropped(qint64 total);
     void audioLevelsChanged(float leftDb, float rightDb);
     void storageBytesChanged(qint64 bytes, qint64 elapsedMs);
+    /* Aviso de trabajo de cierre (escribir el indice del video, unir el audio).
+       Mientras esta activo la grabacion ya ha terminado y la interfaz debe
+       quedar bloqueada para no iniciar otra sesion. */
+    void processingChanged(bool busy, const QString &message);
 
 private:
     void renderFrame();
     void updateElapsed();
+    void checkHealth();
+    bool waitForFirstAudioSample(int timeoutMs);
+    QString videoFallbackPath() const;
     qint64 activeElapsedUs() const;
     qint64 targetFrames(bool includeCurrent) const;
     bool fillToTarget(qint64 target, QString *error);
@@ -77,10 +95,17 @@ private:
     QSize outputSize() const;
     QString makeOutputPath(const QString &directory, const QString &prefix,
                            const QString &extension) const;
+    bool runFfmpeg(const QStringList &args, qint64 timeoutMs, QString *stderrText,
+                   int *exitCode, bool *timedOut);
     bool muxAudioAndVideo(const QString &videoPath, const QString &audioPath,
                           const QString &outputPath, const QString &format,
-                          qint64 audioOffsetMs, double audioTempo, QString *error) const;
-    void cleanup(bool removeTemps = true);
+                          qint64 audioOffsetMs, double audioTempo, qint64 videoMs,
+                          QString *error, bool *audioPreserved);
+    qint64 probeDurationMs(const QString &path, bool *hasAudio = nullptr) const;
+    bool deliverVideoOnly(const QString &outputPath, bool *audioPreserved,
+                          QString *notice);
+    void writeRecoveryScript() const;
+    void cleanup(bool removeVideoTemp, bool removeAudioTemp);
 
     CompositionView *m_composition = nullptr;
     FfmpegEncoder *m_encoder = nullptr;
@@ -107,8 +132,16 @@ private:
     qint64 m_audioStopMs = -1;
     qint64 m_lastLoggedSecond = -1;
     qint64 m_lastStorageCheckMs = -1;
+    qint64 m_lastCheckMs = -1;
+    qint64 m_healthFrames = -1;
+    qint64 m_healthAudioBytes = -1;
+    qint64 m_healthFrameMs = 0;
+    qint64 m_healthAudioMs = 0;
+    double m_audioPeakDb = -120.0;
+    bool m_silenceWarned = false;
     bool m_storageWarned = false;
     bool m_stopping = false;
+    bool m_finishComplete = true;
     QImage m_lastFrame;
     RecordingDiagnostics m_diagnostics;
 
@@ -120,10 +153,14 @@ private:
 
     QSize m_size;
     int m_fps = 30;
+    QString m_codec;
     QString m_format;
     QString m_output;
     QString m_videoTemp;
     QString m_audioTemp;
+    QString m_finishNotice;
+    QString m_abortReason;
+    QString m_encoderError;
 };
 
 #endif // RECORDINGCONTROLLER_H

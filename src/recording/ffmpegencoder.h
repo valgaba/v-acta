@@ -24,8 +24,8 @@ public:
     ~FfmpegEncoder() override;
 
     bool start(const QString &ffmpegPath, const QString &outputPath,
-               const QSize &size, int fps, const QString &format,
-               const QString &codec, const QString &quality, QString *error);
+               const QSize &size, int fps, const QString &codec,
+               const QString &quality, QString *error);
 
     bool writeFrame(const QImage &image);
     bool finish(QString *error);
@@ -35,14 +35,15 @@ public:
     qint64 droppedFrames() const;
     qint64 bytesToWrite() const;
     qint64 backpressureWaits() const;
+    QString commandLine() const;
 
 signals:
     void frameDropped(qint64 total);
 
 private:
     static QStringList buildArguments(const QString &outputPath, const QSize &size,
-                                      int fps, const QString &format,
-                                      const QString &codec, const QString &quality);
+                                      int fps, const QString &codec,
+                                      const QString &quality);
     bool writeBuffer(const char *data, qint64 size);
 
     QProcess *m_process = nullptr;

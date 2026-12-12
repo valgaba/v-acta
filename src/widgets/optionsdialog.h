@@ -10,13 +10,13 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
-class QSlider;
 class QSpinBox;
 class QVBoxLayout;
 
-/* Opciones de V-ACTA: audio, resumen de la camara de entrada y ajustes de la
-   grabacion de salida. La resolucion y FPS de la camara se cambian en
-   Propiedades; aqui solo se muestra su formato efectivo. */
+/* Opciones de V-ACTA: parametros de grabacion del audio, resumen de la camara
+   de entrada y ajustes de la grabacion de salida. La entrada de audio y su
+   volumen se eligen en el panel Grabacion, y la resolucion y FPS de la camara
+   en Propiedades; aqui solo se muestran los valores efectivos. */
 
 class OptionsDialog : public DialogFrame
 {
@@ -30,7 +30,6 @@ public:
 
 private:
     QWidget *createSection(const QString &title, QVBoxLayout **sectionLayout);
-    void populateAudioDevices();
     void populateCodecs();
     void populateResolutionChoices();
     void populateFpsChoices();
@@ -45,11 +44,8 @@ private:
     VideoFormatInfo m_inputFormat;
     QSize m_canvasSize;
 
-    QComboBox *m_audioSource = nullptr;
     QComboBox *m_sampleRate = nullptr;
     QComboBox *m_channels = nullptr;
-    QSlider *m_volume = nullptr;
-    QLabel *m_volumeValue = nullptr;
     QSpinBox *m_offset = nullptr;
 
     QLabel *m_inputSummary = nullptr;

@@ -6,7 +6,9 @@
 #include <QIcon>
 #include <QLabel>
 #include <QPixmap>
+#include <QSignalBlocker>
 #include <QSize>
+#include <QSlider>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -58,11 +60,31 @@ RecordingPanel::RecordingPanel(QWidget *parent) : Panel(tr("Grabación"), parent
     m_state->setObjectName(QStringLiteral("RecordingState"));
     row->addWidget(m_state);
 
-    m_vuMeter = new VuMeter(bar);
+    // El volumen queda justo debajo del vumetro y con su misma anchura, de modo
+    // que ambos elementos se leen como una unidad.
+    auto *audioBox = new QWidget(bar);
+    auto *audioLayout = new QVBoxLayout(audioBox);
+    audioLayout->setContentsMargins(0, 0, 0, 0);
+    audioLayout->setSpacing(2);
+
+    m_vuMeter = new VuMeter(audioBox);
     m_vuMeter->setFixedWidth(140);
     m_vuMeter->setDecibelScale(true);
     m_vuMeter->setToolTip(tr("Nivel de audio de la grabación"));
-    row->addWidget(m_vuMeter);
+    audioLayout->addWidget(m_vuMeter, 0, Qt::AlignLeft);
+
+    m_volume = new QSlider(Qt::Horizontal, audioBox);
+    m_volume->setObjectName(QStringLiteral("RecordingVolume"));
+    m_volume->setRange(0, 100);
+    m_volume->setSingleStep(1);
+    m_volume->setPageStep(10);
+    m_volume->setFixedWidth(140);
+    m_volume->setFixedHeight(18);
+    m_volume->setToolTip(tr("Volumen de entrada de audio"));
+    m_volume->setAccessibleName(tr("Volumen de entrada de audio"));
+    audioLayout->addWidget(m_volume, 0, Qt::AlignLeft);
+
+    row->addWidget(audioBox);
 
     m_device = new QLabel(tr("Dispositivo: —"), bar);
     m_device->setObjectName(QStringLiteral("RecordingInfo"));
@@ -98,6 +120,11 @@ RecordingPanel::RecordingPanel(QWidget *parent) : Panel(tr("Grabación"), parent
     connect(m_record, &Button::clicked, this, &RecordingPanel::recordRequested);
     connect(m_pause, &Button::clicked, this, &RecordingPanel::pauseRequested);
     connect(m_stop, &Button::clicked, this, &RecordingPanel::stopRequested);
+
+    connect(m_volume, &QSlider::valueChanged, this, [this](int value) {
+        m_volume->setToolTip(tr("Volumen de entrada de audio: %1 %").arg(value));
+        emit audioVolumeChanged(value);
+    });
 
     m_blinkTimer = new QTimer(this);
     m_blinkTimer->setInterval(500);
@@ -324,4 +351,14 @@ void RecordingPanel::updateControls()
     m_record->setEnabled(m_captureAvailable && !m_recording);
     m_pause->setEnabled(m_recording);
     m_stop->setEnabled(m_recording);
+}
+
+void RecordingPanel::setAudioVolume(int volume)
+{
+    if (!m_volume)
+        return;
+
+    const QSignalBlocker blocker(m_volume);
+    m_volume->setValue(qBound(0, volume, 100));
+    m_volume->setToolTip(tr("Volumen de entrada de audio: %1 %").arg(m_volume->value()));
 }

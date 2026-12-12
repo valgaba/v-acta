@@ -7,6 +7,7 @@
 #include <QDateTime>
 #include <QIODevice>
 #include <QMediaDevices>
+#include <QTimer>
 #include <QtGlobal>
 
 #include <algorithm>
@@ -175,6 +176,17 @@ bool AudioRecorder::startRecording(const QString &wavPath, QString *error)
     }
 
     m_recording = true;
+
+    // Si la aplicacion se interrumpe, el WAV debe seguir siendo utilizable:
+    // cada segundo se reescriben los tamanos de la cabecera.
+    if (!m_headerTimer) {
+        m_headerTimer = new QTimer(this);
+        m_headerTimer->setInterval(1000);
+        connect(m_headerTimer, &QTimer::timeout, this,
+                &AudioRecorder::updateHeaderSizes);
+    }
+    m_headerTimer->start();
+
     return true;
 }
 
@@ -191,6 +203,10 @@ void AudioRecorder::stopRecording()
 
     m_recording = false;
     m_paused = false;
+
+    if (m_headerTimer)
+        m_headerTimer->stop();
+
     finalize();
 }
 
@@ -369,6 +385,32 @@ void AudioRecorder::writeHeader()
     stream << quint32(0);
 
     m_file.write(header);
+}
+
+void AudioRecorder::updateHeaderSizes()
+{
+    if (!m_recording || !m_file.isOpen())
+        return;
+
+    const qint64 dataSize = m_dataBytes.load();
+    if (dataSize <= 0 || dataSize > static_cast<qint64>(0xFFFFFFFFu - 36u))
+        return;
+
+    m_file.flush();
+
+    QDataStream stream(&m_file);
+    stream.setByteOrder(QDataStream::LittleEndian);
+
+    m_file.seek(4);
+    stream << quint32(36 + dataSize);
+
+    m_file.seek(40);
+    stream << dataSize;
+
+    m_file.flush();
+
+    // La escritura continua al final del archivo.
+    m_file.seek(m_file.size());
 }
 
 void AudioRecorder::finalize()

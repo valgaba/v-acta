@@ -6,7 +6,10 @@
 
 #include <QAbstractItemView>
 #include <QAction>
+#include <QAudioDevice>
 #include <QCameraDevice>
+#include <QComboBox>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QListWidget>
@@ -70,6 +73,33 @@ DevicesPanel::DevicesPanel(QWidget *parent) : Panel(tr("Dispositivos"), parent)
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
     bodyLayout()->addWidget(m_list, 1);
 
+    // Mitad inferior del panel: la entrada de audio dentro de un marco con el
+    // mismo borde que la lista de camaras.
+    m_audioFrame = new QFrame(this);
+    m_audioFrame->setObjectName(QStringLiteral("DeviceFrame"));
+    auto *audioFrameLayout = new QVBoxLayout(m_audioFrame);
+    audioFrameLayout->setContentsMargins(8, 6, 8, 6);
+    audioFrameLayout->setSpacing(4);
+
+    m_audioHint = new Label(tr("Entradas de audio"), m_audioFrame);
+    m_audioHint->setObjectName(QStringLiteral("SectionHint"));
+    audioFrameLayout->addWidget(m_audioHint);
+
+    m_audioCombo = new QComboBox(m_audioFrame);
+    m_audioCombo->setObjectName(QStringLiteral("Combo"));
+    m_audioCombo->setToolTip(tr("Entrada de audio de la grabación"));
+    m_audioCombo->setAccessibleName(tr("Entrada de audio de la grabación"));
+    audioFrameLayout->addWidget(m_audioCombo);
+
+    audioFrameLayout->addStretch(1);
+
+    auto *audioNote = new Label(tr("Se graba junto con el vídeo"), m_audioFrame);
+    audioNote->setObjectName(QStringLiteral("SectionHint"));
+    audioNote->setWordWrap(true);
+    audioFrameLayout->addWidget(audioNote);
+
+    bodyLayout()->addWidget(m_audioFrame, 1);
+
     m_status = new Label(this);
     m_status->setObjectName(QStringLiteral("SectionHint"));
     m_status->setWordWrap(false);
@@ -90,6 +120,13 @@ DevicesPanel::DevicesPanel(QWidget *parent) : Panel(tr("Dispositivos"), parent)
                     return;
                 m_list->setCurrentItem(item);
                 emitPropertiesForCurrent();
+            });
+    connect(m_audioCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) {
+                updateAudioToolTip();
+                const QString id = selectedAudioDeviceId();
+                emit audioDeviceSelected(id, id.isEmpty() ? QString()
+                                                          : m_audioCombo->currentText());
             });
 
     refresh();
@@ -135,8 +172,55 @@ void DevicesPanel::refresh()
     if (m_list->currentRow() < 0 && !cameras.isEmpty())
         m_list->setCurrentRow(0);
 
+    refreshAudioDevices();
+
     updateControls();
     emit deviceCountChanged(cameras.size());
+}
+
+void DevicesPanel::refreshAudioDevices()
+{
+    if (!m_audioCombo)
+        return;
+
+    const AppConfig config = SettingsManager::instance().config();
+    const QList<QAudioDevice> devices = QMediaDevices::audioInputs();
+
+    const QSignalBlocker blocker(m_audioCombo);
+
+    m_audioCombo->clear();
+    m_audioCombo->addItem(tr("Sin audio"), QString());
+
+    for (const QAudioDevice &device : devices)
+        m_audioCombo->addItem(device.description(), QString::fromUtf8(device.id()));
+
+    bool missing = false;
+    if (!config.audio.inputId.isEmpty()
+        && m_audioCombo->findData(config.audio.inputId) < 0) {
+        // La entrada guardada ya no esta conectada: se muestra igualmente para
+        // no perder la seleccion si vuelve a aparecer.
+        m_audioCombo->addItem(tr("%1 (no disponible)")
+                                  .arg(config.audio.inputName.isEmpty()
+                                           ? tr("Entrada de audio")
+                                           : config.audio.inputName),
+                              config.audio.inputId);
+        missing = true;
+    }
+
+    const int index = m_audioCombo->findData(config.audio.inputId);
+    m_audioCombo->setCurrentIndex(index >= 0 ? index : 0);
+
+    // El desplegable se abre mas ancho que el control para leer los nombres.
+    m_audioCombo->view()->setMinimumWidth(320);
+
+    if (missing)
+        m_audioHint->setText(tr("Entradas de audio (no disponible)"));
+    else if (devices.isEmpty())
+        m_audioHint->setText(tr("Sin entradas de audio"));
+    else
+        m_audioHint->setText(tr("Entradas de audio"));
+
+    updateAudioToolTip();
 }
 
 void DevicesPanel::focusList()
@@ -171,6 +255,38 @@ QString DevicesPanel::selectedDeviceName() const
     if (m_list->currentItem()->data(Qt::UserRole).toString().isEmpty())
         return QString();
     return m_list->currentItem()->text();
+}
+
+void DevicesPanel::selectAudioDevice(const QString &id)
+{
+    if (!m_audioCombo)
+        return;
+
+    const int index = m_audioCombo->findData(id);
+    if (index < 0)
+        return;
+
+    const QSignalBlocker blocker(m_audioCombo);
+    m_audioCombo->setCurrentIndex(index);
+    updateAudioToolTip();
+}
+
+QString DevicesPanel::selectedAudioDeviceId() const
+{
+    if (!m_audioCombo)
+        return QString();
+    return m_audioCombo->currentData().toString();
+}
+
+void DevicesPanel::updateAudioToolTip()
+{
+    if (!m_audioCombo)
+        return;
+
+    const QString id = selectedAudioDeviceId();
+    m_audioCombo->setToolTip(
+        id.isEmpty() ? tr("Grabación sin audio")
+                     : tr("Entrada de audio: %1").arg(m_audioCombo->currentText()));
 }
 
 void DevicesPanel::setCameraEnabled(bool enabled)

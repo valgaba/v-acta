@@ -15,7 +15,7 @@ Aplicación nativa de Windows para **captura, composición y grabación audiovis
 | 7 | Proyectos `.vacta` | Pendiente |
 | 8 | Pruebas y rendimiento | Pendiente |
 
-La aplicación ya captura, compone y graba: la señal de cámara se mezcla con textos, imágenes y reloj, y el resultado se codifica con FFmpeg en MP4, MOV, MKV o AVI, con audio opcional de la entrada elegida en Opciones. La pausa detiene vídeo y audio para que el tiempo en pausa no aparezca en el archivo. El **vúmetro permanece activo** mientras haya una entrada de audio seleccionada, incluso sin grabar, para poder ajustar el nivel de antemano. Cada **reloj** admite fecha y hora con formato propio, configurable en el panel **Propiedades** (`HH:mm:ss`, `dd-MM-yy HH:mm:ss`, fecha larga, etc.).
+La aplicación ya captura, compone y graba: la señal de cámara se mezcla con textos, imágenes y reloj, y el resultado se codifica con FFmpeg en MP4, MOV, MKV o AVI, con audio opcional de la entrada elegida en el panel **Dispositivos**. La pausa detiene vídeo y audio para que el tiempo en pausa no aparezca en el archivo. El **vúmetro permanece activo** mientras haya una entrada de audio seleccionada, incluso sin grabar, para poder ajustar el nivel de antemano. Cada **reloj** admite fecha y hora con formato propio, configurable en el panel **Propiedades** (`HH:mm:ss`, `dd-MM-yy HH:mm:ss`, fecha larga, etc.).
 
 ## Requisitos
 
@@ -109,6 +109,12 @@ La lista de cámaras permite abrir las propiedades de cada dispositivo con:
 - doble clic sobre el dispositivo;
 - botón de engranaje del panel.
 
+Debajo de la lista de cámaras, el panel **Dispositivos** reserva la mitad inferior
+a la entrada de audio: un marco con el mismo borde y fondo que la lista de
+cámaras que contiene el desplegable (`Sin audio` incluido). Es el único sitio
+donde se elige la entrada que se graba. Si la entrada guardada no está conectada
+aparece como `(no disponible)` y la selección no se pierde.
+
 La ventana sigue una disposición inspirada en OBS: vista previa de la captura
 activa arriba, selector de dispositivo, formulario de resolución/FPS/formato y
 botones «Por defecto», «Aplicar», «Aceptar» y «Cancelar». La vista previa
@@ -141,18 +147,19 @@ DirectShow cuando están disponibles.
 
 ## Panel de grabación y almacenamiento
 
-El panel inferior ocupa todo el ancho disponible, pero se organiza en una sola
-fila para reducir al mínimo su altura:
+El panel inferior ocupa todo el ancho disponible y se organiza en una fila para
+reducir al mínimo su altura:
 
 - REC, pausa y detener;
 - duración y estado;
-- vúmetro;
-- resolución de salida, FPS y calidad;
+- vúmetro con el volumen de entrada justo debajo;
+- dispositivo, resolución de salida, FPS y calidad;
 - `ALMACENAMIENTO` con espacio libre y tiempo estimado;
 - `CPU` con el uso total del sistema.
 
-El texto del dispositivo no aparece en el panel inferior; la cámara se gestiona
-desde el panel de dispositivos.
+El volumen está justo debajo del vúmetro y con su misma anchura. La entrada de
+audio se elige en el desplegable del panel **Dispositivos**; `Sin audio` graba
+solo vídeo. La cámara se sigue gestionando desde ese mismo panel.
 
 El orden derecho es:
 
@@ -209,6 +216,10 @@ Herramientas independientes:
   duración de vídeo/audio, deriva, tempo aplicado, FPS, drops, CPU y RAM.
 - `tools/diagnostics/verify-recording.ps1`: comprueba duraciones, pistas, tamaño
   y diferencia vídeo/audio de un archivo con FFprobe.
+- `tools/recording-selftest`: pruebas del codificador, audio real, corte brusco
+  y recuperación sin recodificar.
+- `tools/recording-e2e`: grabación completa con el controlador real (Qt
+  *offscreen*), pausa, caída del codificador y entrada de audio no válida.
 
 ## Estabilidad de grabaciones largas
 
@@ -217,9 +228,19 @@ La auditoría técnica y las correcciones aplicadas están en
 protocolo obligatorio de 1 minuto a 6 horas está en
 [`docs/long-recording-test-plan.md`](docs/long-recording-test-plan.md).
 
+El vídeo se codifica siempre en **Matroska** con clusters de un segundo, aunque
+la entrega sea MP4/MOV: una interrupción deja un archivo legible y el formato
+final se obtiene copiando el flujo, sin recodificar. El WAV actualiza su cabecera
+cada segundo. Durante toda la sesión se vigila que lleguen fotogramas, que lleguen
+muestras de audio y que el codificador siga vivo; si un componente esencial falla,
+la grabación se detiene y se avisa, en lugar de continuar con un acta incompleta.
+Al arrancar, si quedan temporales de una sesión interrumpida, se ofrece
+recuperarlos.
+
 Una grabación solo se considera protegida cuando se ha cerrado, verificado con
-FFprobe y reproducido completa. Ninguna prueba de 3 o 6 horas se ha ejecutado
-todavía para esta auditoría.
+FFprobe y reproducido completa. Las pruebas automáticas del motor y de grabación
+completa (`tools/recording-selftest` y `tools/recording-e2e`) se han ejecutado en
+este equipo; las de 3 y 6 horas con cámara real siguen pendientes.
 
 ## Dependencias y licencia
 

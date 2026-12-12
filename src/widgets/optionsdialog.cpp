@@ -2,7 +2,6 @@
 #include "widgets/button.h"
 #include "capture/videoconfigurationservice.h"
 
-#include <QAudioDevice>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
@@ -13,12 +12,10 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMediaDevices>
 #include <QMessageBox>
 #include <QScrollArea>
 #include <QSet>
 #include <QSize>
-#include <QSlider>
 #include <QSpinBox>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -54,11 +51,6 @@ OptionsDialog::OptionsDialog(QWidget *parent, const VideoFormatInfo &inputFormat
     audioForm->setVerticalSpacing(8);
     audioForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
-    m_audioSource = new QComboBox(audioSection);
-    m_audioSource->setObjectName(QStringLiteral("Combo"));
-    m_audioSource->setMinimumWidth(260);
-    audioForm->addRow(tr("Fuente de audio"), m_audioSource);
-
     m_sampleRate = new QComboBox(audioSection);
     m_sampleRate->setObjectName(QStringLiteral("Combo"));
     m_sampleRate->addItem(QStringLiteral("44.100 Hz"), 44100);
@@ -71,31 +63,18 @@ OptionsDialog::OptionsDialog(QWidget *parent, const VideoFormatInfo &inputFormat
     m_channels->addItem(tr("Estéreo"), 2);
     audioForm->addRow(tr("Canales"), m_channels);
 
-    auto *volumeRow = new QWidget(audioSection);
-    auto *volumeLayout = new QHBoxLayout(volumeRow);
-    volumeLayout->setContentsMargins(0, 0, 0, 0);
-    volumeLayout->setSpacing(8);
-
-    m_volume = new QSlider(Qt::Horizontal, volumeRow);
-    m_volume->setRange(0, 100);
-    m_volume->setSingleStep(1);
-    m_volume->setPageStep(10);
-    m_volume->setMinimumWidth(160);
-
-    m_volumeValue = new QLabel(QStringLiteral("100 %"), volumeRow);
-    m_volumeValue->setObjectName(QStringLiteral("VolumeValue"));
-    m_volumeValue->setFixedWidth(46);
-    m_volumeValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-
-    volumeLayout->addWidget(m_volume, 1);
-    volumeLayout->addWidget(m_volumeValue);
-    audioForm->addRow(tr("Volumen de entrada"), volumeRow);
-
     m_offset = new QSpinBox(audioSection);
     m_offset->setRange(-1000, 1000);
     m_offset->setSingleStep(10);
     m_offset->setSuffix(QStringLiteral(" ms"));
     audioForm->addRow(tr("Desfase de audio"), m_offset);
+
+    auto *audioHint = new QLabel(
+        tr("La entrada de audio y su volumen se eligen en el panel Grabación."),
+        audioSection);
+    audioHint->setObjectName(QStringLiteral("SectionHint"));
+    audioHint->setWordWrap(true);
+    audioForm->addRow(audioHint);
 
     audioLayout->addLayout(audioForm);
     formLayout->addWidget(audioSection);
@@ -247,9 +226,6 @@ OptionsDialog::OptionsDialog(QWidget *parent, const VideoFormatInfo &inputFormat
         if (!path.isEmpty())
             m_directory->setText(QDir::toNativeSeparators(path));
     });
-    connect(m_volume, &QSlider::valueChanged, this, [this](int value) {
-        m_volumeValue->setText(QStringLiteral("%1 %").arg(value));
-    });
     connect(m_format, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         populateCodecs();
         updateQualityHint();
@@ -294,19 +270,6 @@ QWidget *OptionsDialog::createSection(const QString &title, QVBoxLayout **sectio
         *sectionLayout = layout;
 
     return section;
-}
-
-void OptionsDialog::populateAudioDevices()
-{
-    m_audioSource->clear();
-    m_audioSource->addItem(tr("Sin audio"), QString());
-
-    const QList<QAudioDevice> devices = QMediaDevices::audioInputs();
-    for (const QAudioDevice &device : devices)
-        m_audioSource->addItem(device.description(), QString::fromUtf8(device.id()));
-
-    const int index = m_audioSource->findData(m_config.audio.inputId);
-    m_audioSource->setCurrentIndex(index >= 0 ? index : 0);
 }
 
 void OptionsDialog::populateResolutionChoices()
@@ -501,11 +464,8 @@ void OptionsDialog::loadFromSettings()
         m_inputFormat.maxFrameRate = 30.0f;
     }
 
-    populateAudioDevices();
     m_sampleRate->setCurrentIndex(m_sampleRate->findData(m_config.audio.sampleRate));
     m_channels->setCurrentIndex(m_channels->findData(m_config.audio.channels));
-    m_volume->setValue(m_config.audio.volume);
-    m_volumeValue->setText(QStringLiteral("%1 %").arg(m_config.audio.volume));
     m_offset->setValue(m_config.audio.offsetMs);
 
     const int formatIndex = m_format->findData(m_config.recording.format);
@@ -551,12 +511,8 @@ bool OptionsDialog::saveToSettings()
     if (prefix.isEmpty())
         prefix = QStringLiteral("V-ACTA");
 
-    m_config.audio.inputId = m_audioSource->currentData().toString();
-    m_config.audio.inputName = m_audioSource->currentIndex() > 0
-        ? m_audioSource->currentText() : QString();
     m_config.audio.sampleRate = m_sampleRate->currentData().toInt();
     m_config.audio.channels = m_channels->currentData().toInt();
-    m_config.audio.volume = m_volume->value();
     m_config.audio.offsetMs = m_offset->value();
 
     m_config.recording.format = m_format->currentData().toString();

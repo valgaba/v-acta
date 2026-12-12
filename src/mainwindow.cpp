@@ -9,6 +9,7 @@
 #include "composition/textoverlayitem.h"
 #include "core/SettingsManager.h"
 #include "recording/recordingcontroller.h"
+#include "recording/recordingrecovery.h"
 #include "recording/storageestimator.h"
 #include "widgets/aboutdialog.h"
 #include "widgets/devicespanel.h"
@@ -25,15 +26,18 @@
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QInputDialog>
 #include <QKeySequence>
 #include <QLabel>
+#include <QMediaDevices>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QProgressDialog>
 #include <QSettings>
 #include <QSize>
 #include <QSplitter>
@@ -53,6 +57,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     buildStatusBar();
     applySettings();
     restoreInterface();
+
+    // Se deja arrancar la ventana antes de buscar grabaciones sin finalizar.
+    QTimer::singleShot(1500, this, &MainWindow::checkInterruptedRecordings);
 }
 
 MainWindow::~MainWindow() = default;
@@ -108,6 +115,12 @@ void MainWindow::buildWorkspace()
 
     m_recording = new RecordingController(m_previewPanel->composition(), this);
 
+    m_mediaDevices = new QMediaDevices(this);
+    connect(m_mediaDevices, &QMediaDevices::audioInputsChanged, this, [this]() {
+        if (m_devicesPanel)
+            m_devicesPanel->refreshAudioDevices();
+    });
+
     m_storageTimer = new QTimer(this);
     m_storageTimer->setInterval(5000);
     connect(m_storageTimer, &QTimer::timeout,
@@ -126,6 +139,14 @@ void MainWindow::buildWorkspace()
     m_cpuMonitor.sample();
     if (m_recordingPanel)
         m_recordingPanel->setCpuUsage(-1.0);
+
+    // El volumen se guarda al dejar de mover el control, no en cada paso.
+    m_volumeSaveTimer = new QTimer(this);
+    m_volumeSaveTimer->setSingleShot(true);
+    m_volumeSaveTimer->setInterval(400);
+    connect(m_volumeSaveTimer, &QTimer::timeout, this, []() {
+        SettingsManager::instance().save();
+    });
 
     connect(m_recording, &RecordingController::storageBytesChanged, this,
             [this](qint64 bytes, qint64 elapsedMs) {
@@ -147,6 +168,17 @@ void MainWindow::buildWorkspace()
             m_recording->stop();
         }
     });
+    connect(m_recordingPanel, &RecordingPanel::audioVolumeChanged, this,
+            [this](int volume) {
+                AppConfig &config = SettingsManager::instance().config();
+                if (config.audio.volume == volume)
+                    return;
+                config.audio.volume = volume;
+                if (m_recording)
+                    m_recording->setAudioVolume(volume);
+                if (m_volumeSaveTimer)
+                    m_volumeSaveTimer->start();
+            });
 
     connect(m_recording, &RecordingController::started, this, [this]() {
         m_recordingPanel->setRecording(true);
@@ -178,8 +210,13 @@ void MainWindow::buildWorkspace()
         if (!m_closing)
             m_recording->refreshAudioMonitor();
         if (!m_closing) {
-            QString info = tr("Archivo finalizado:\n%1")
-                               .arg(QDir::toNativeSeparators(path));
+            QString info;
+            const QString notice = m_recording->lastFinishNotice();
+            if (!notice.isEmpty())
+                info = notice + QStringLiteral("\n\n");
+
+            info += tr("Archivo guardado:\n%1")
+                        .arg(QDir::toNativeSeparators(path));
             const QString logPath = m_recording->lastLogPath();
             if (!logPath.isEmpty()) {
                 info += tr("\n\nRegistro de diagnóstico:\n%1")
@@ -187,7 +224,13 @@ void MainWindow::buildWorkspace()
             }
             info += tr("\n\nComprueba la reproducción completa antes de dar la "
                        "grabación por válida.");
-            QMessageBox::information(this, tr("Grabación finalizada"), info);
+
+            if (m_recording->lastFinishComplete()) {
+                QMessageBox::information(this, tr("Grabación finalizada"), info);
+            } else {
+                m_statusState->setText(tr("Grabación incompleta"));
+                QMessageBox::warning(this, tr("Grabación incompleta"), info);
+            }
         }
     });
     connect(m_recording, &RecordingController::errorOccurred, this, [this](const QString &message) {
@@ -209,6 +252,35 @@ void MainWindow::buildWorkspace()
                 m_statusState->setToolTip(message);
                 m_recordingPanel->setStateText(tr("Aviso"));
                 statusBar()->showMessage(message, 15000);
+            });
+    connect(m_recording, &RecordingController::processingChanged, this,
+            [this](bool busy, const QString &message) {
+                if (!busy) {
+                    if (m_finishDialog) {
+                        m_finishDialog->hide();
+                        m_finishDialog->deleteLater();
+                        m_finishDialog = nullptr;
+                    }
+                    return;
+                }
+
+                if (!m_finishDialog) {
+                    m_finishDialog = new QProgressDialog(this);
+                    m_finishDialog->setWindowTitle(tr("V-ACTA"));
+                    m_finishDialog->setWindowFlag(Qt::WindowCloseButtonHint, false);
+                    m_finishDialog->setWindowModality(Qt::ApplicationModal);
+                    m_finishDialog->setCancelButton(nullptr);
+                    m_finishDialog->setRange(0, 0);
+                    m_finishDialog->setMinimumDuration(0);
+                    m_finishDialog->setAutoClose(false);
+                    m_finishDialog->setAutoReset(false);
+                    m_finishDialog->setMinimumWidth(360);
+                }
+
+                m_finishDialog->setLabelText(
+                    message.isEmpty() ? tr("Finalizando la grabación…") : message);
+                m_finishDialog->show();
+                m_finishDialog->raise();
             });
     connect(m_recording, &RecordingController::elapsedChanged,
             m_recordingPanel, &RecordingPanel::setElapsed);
@@ -235,6 +307,8 @@ void MainWindow::buildWorkspace()
 
     connect(m_devicesPanel, &DevicesPanel::deviceSelected,
             this, &MainWindow::onDeviceSelected);
+    connect(m_devicesPanel, &DevicesPanel::audioDeviceSelected,
+            this, &MainWindow::handleAudioDeviceSelected);
     connect(m_devicesPanel, &DevicesPanel::propertiesRequested,
             this, &MainWindow::openDeviceProperties);
     connect(m_previewPanel->composition(), &CompositionView::textEditRequested,
@@ -264,6 +338,9 @@ void MainWindow::buildWorkspace()
         }
     });
     connect(m_capture, &VideoDeviceManager::captureStopped, this, [this]() {
+        if (m_stoppingCapture)
+            return;
+
         if (!isRecordingNow()) {
             m_statusState->setText(m_cameraMuted ? tr("Cámara desactivada") : tr("Sin señal"));
             m_recordingPanel->setStateText(m_cameraMuted ? tr("Cámara desactivada")
@@ -272,6 +349,14 @@ void MainWindow::buildWorkspace()
         m_previewPanel->composition()->clearVideo();
         if (!m_cameraMuted)
             m_previewPanel->composition()->setPlaceholder(tr("Sin señal de vídeo"));
+
+        // La captura se ha detenido sin que la aplicación lo pidiera: no se
+        // puede seguir grabando con un fotograma congelado.
+        if (isRecordingNow() && m_recording) {
+            m_recording->stopWithReason(
+                tr("La captura de vídeo se ha detenido inesperadamente. La "
+                   "grabación se cierra para no guardar un acta sin imagen."));
+        }
     });
     connect(m_capture, &VideoDeviceManager::errorOccurred,
             this, &MainWindow::handleCaptureError);
@@ -535,6 +620,10 @@ void MainWindow::applySettings()
     }
 
     m_recordingPanel->setCaptureAvailable(recordingAvailable);
+    m_recordingPanel->setAudioVolume(config.audio.volume);
+
+    if (m_devicesPanel)
+        m_devicesPanel->refreshAudioDevices();
 
     if (m_recording)
         m_recording->refreshAudioMonitor();
@@ -592,6 +681,47 @@ void MainWindow::onDeviceSelected(const QString &id, const QString &name)
     if (!isRecordingNow())
         m_statusState->setText(tr("Iniciando cámara…"));
     startCapture();
+}
+
+void MainWindow::handleAudioDeviceSelected(const QString &id, const QString &name)
+{
+    AppConfig &config = SettingsManager::instance().config();
+
+    if (isRecordingNow()) {
+        m_statusState->setText(tr("Detén la grabación para cambiar de audio"));
+        // Se devuelve el desplegable a la entrada configurada, fuera del propio
+        // manejador de la seleccion.
+        const QString currentId = config.audio.inputId;
+        QTimer::singleShot(0, this, [this, currentId]() {
+            if (m_devicesPanel)
+                m_devicesPanel->selectAudioDevice(currentId);
+        });
+        return;
+    }
+
+    config.audio.inputId = id;
+    config.audio.inputName = name;
+    SettingsManager::instance().save();
+
+    if (id.isEmpty()) {
+        if (m_recording)
+            m_recording->stopAudioMonitor();
+        if (!m_capture || !m_capture->isActive())
+            m_statusState->setText(tr("Audio desactivado"));
+        statusBar()->showMessage(tr("Grabación sin audio"), 5000);
+        return;
+    }
+
+    QString error;
+    if (m_recording && !m_recording->refreshAudioMonitor(&error)) {
+        m_statusState->setText(tr("No se pudo activar la entrada de audio"));
+        QMessageBox::warning(this, tr("Audio"), error);
+        return;
+    }
+
+    if (!m_capture || !m_capture->isActive())
+        m_statusState->setText(tr("Audio: %1").arg(name));
+    statusBar()->showMessage(tr("Entrada de audio: %1").arg(name), 5000);
 }
 
 void MainWindow::openDeviceProperties(const QString &devicePath, const QString &name)
@@ -771,8 +901,11 @@ void MainWindow::startCapture()
 
 void MainWindow::stopCapture()
 {
-    if (m_capture)
+    if (m_capture) {
+        m_stoppingCapture = true;
         m_capture->stop();
+        m_stoppingCapture = false;
+    }
 
     m_activeDeviceId.clear();
 
@@ -832,46 +965,131 @@ void MainWindow::updateStorageInfo()
         m_recordingPanel->setStorageInfo(info);
 }
 
+void MainWindow::checkInterruptedRecordings()
+{
+    if (isRecordingNow())
+        return;
+
+    const AppConfig config = SettingsManager::instance().config();
+
+    const QList<InterruptedRecording> items =
+        RecordingRecovery::scan(config.recording.directory);
+    if (items.isEmpty())
+        return;
+
+    if (QMessageBox::question(
+            this, tr("Grabaciones sin finalizar"),
+            tr("Se han encontrado %1 grabación(es) que no se cerraron "
+               "correctamente.\n\n¿Quieres recuperarlas ahora? Se unirán el "
+               "vídeo y el audio sin volver a codificar la imagen.")
+                .arg(items.size()),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes)
+        != QMessageBox::Yes) {
+        return;
+    }
+
+    QStringList recovered;
+    QStringList failed;
+
+    QProgressDialog progress(tr("Recuperando grabaciones…"), QString(), 0,
+                             static_cast<int>(items.size()), this);
+    progress.setWindowTitle(tr("Recuperación"));
+    progress.setWindowModality(Qt::ApplicationModal);
+    progress.setMinimumDuration(0);
+    progress.setAutoClose(false);
+    progress.setAutoReset(false);
+
+    for (int index = 0; index < items.size(); ++index) {
+        const InterruptedRecording &item = items.at(index);
+
+        progress.setLabelText(tr("Recuperando %1…").arg(item.baseName));
+        progress.setValue(index);
+        QCoreApplication::processEvents();
+
+        QString outputPath;
+        QString error;
+        bool ok = RecordingRecovery::recover(
+            item, RecordingController::ffmpegPath(),
+            config.recording.format, &outputPath, &error);
+
+        if (!ok && config.recording.format != QLatin1String("mkv")) {
+            ok = RecordingRecovery::recover(
+                item, RecordingController::ffmpegPath(),
+                QStringLiteral("mkv"), &outputPath, &error);
+        }
+
+        if (ok) {
+            recovered << QDir::toNativeSeparators(outputPath);
+            QFile::remove(item.videoPath);
+            if (!item.audioPath.isEmpty())
+                QFile::remove(item.audioPath);
+        } else {
+            failed << tr("%1: %2").arg(item.baseName, error);
+        }
+    }
+
+    progress.setValue(static_cast<int>(items.size()));
+    progress.close();
+
+    QString summary;
+    if (!recovered.isEmpty())
+        summary = tr("Grabaciones recuperadas:\n%1").arg(recovered.join(QLatin1Char('\n')));
+
+    if (!failed.isEmpty()) {
+        if (!summary.isEmpty())
+            summary += QStringLiteral("\n\n");
+        summary += tr("No se pudieron recuperar:\n%1").arg(failed.join(QLatin1Char('\n')));
+    }
+
+    if (failed.isEmpty()) {
+        QMessageBox::information(this, tr("Recuperación completada"), summary);
+    } else {
+        QMessageBox::warning(this, tr("Recuperación de grabaciones"), summary);
+    }
+}
+
 void MainWindow::handleCaptureError(const QString &message)
 {
     if (!m_capture || m_cameraMuted)
         return;
 
+    m_stoppingCapture = true;
     m_capture->stop();
+    m_stoppingCapture = false;
     m_activeDeviceId.clear();
+
+    if (isRecordingNow()) {
+        // Grabar sin imagen no es aceptable: se cierra el acta y se avisa.
+        m_captureRetries = 0;
+        m_previewPanel->composition()->clearVideo();
+        m_previewPanel->composition()->setPlaceholder(tr("Sin señal de vídeo"));
+        m_statusState->setText(tr("Error de cámara"));
+        m_recordingPanel->setStateText(tr("Aviso: cámara"));
+
+        if (m_recording) {
+            m_recording->stopWithReason(
+                tr("La cámara ha dejado de entregar imagen (%1). La grabación se "
+                   "detiene para no guardar un acta sin vídeo.").arg(message));
+        }
+        return;
+    }
 
     if (m_captureRetries < 2) {
         ++m_captureRetries;
-        if (!isRecordingNow()) {
-            m_statusState->setText(tr("Reconectando cámara…"));
-            m_recordingPanel->setStateText(tr("Reconectando…"));
-        } else {
-            statusBar()->showMessage(
-                tr("Cámara interrumpida; intentando reconectar sin detener "
-                   "la grabación."),
-                10000);
-        }
+        m_statusState->setText(tr("Reconectando cámara…"));
+        m_recordingPanel->setStateText(tr("Reconectando…"));
         QTimer::singleShot(1500, this, &MainWindow::startCapture);
         return;
     }
 
     m_captureRetries = 0;
-    if (!isRecordingNow()) {
-        m_statusState->setText(tr("Error de captura"));
-        m_recordingPanel->setStateText(tr("Sin captura"));
-    } else {
-        m_statusState->setText(tr("Aviso: cámara sin señal"));
-        m_recordingPanel->setStateText(tr("Aviso: cámara"));
-        statusBar()->showMessage(
-            tr("La cámara se ha interrumpido. La grabación continúa con el "
-               "último fotograma y el audio disponible."),
-            20000);
-    }
+    m_statusState->setText(tr("Error de captura"));
+    m_recordingPanel->setStateText(tr("Sin captura"));
+
     m_previewPanel->composition()->clearVideo();
     m_previewPanel->composition()->setPlaceholder(tr("Sin señal de vídeo"));
 
-    if (!isRecordingNow())
-        QMessageBox::warning(this, tr("Captura de vídeo"), message);
+    QMessageBox::warning(this, tr("Captura de vídeo"), message);
 }
 
 void MainWindow::setCameraMuted(bool muted)
@@ -1060,6 +1278,13 @@ void MainWindow::restoreInterface()
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    // Mientras se cierra el archivo no se permite salir: destruir los objetos
+    // en mitad de la mezcla dejaria la grabacion sin finalizar.
+    if (m_finishDialog) {
+        event->ignore();
+        return;
+    }
+
     if (isRecordingNow()) {
         const QMessageBox::StandardButton answer = QMessageBox::question(
             this, tr("Grabación en curso"),
@@ -1081,6 +1306,11 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
     if (m_recording)
         m_recording->stopAudioMonitor();
+
+    if (m_volumeSaveTimer && m_volumeSaveTimer->isActive()) {
+        m_volumeSaveTimer->stop();
+        SettingsManager::instance().save();
+    }
 
     saveInterface();
     QMainWindow::closeEvent(event);

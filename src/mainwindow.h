@@ -11,6 +11,8 @@
 class QAction;
 class QCloseEvent;
 class QLabel;
+class QMediaDevices;
+class QProgressDialog;
 class QSplitter;
 class QTimer;
 class Panel;
@@ -50,6 +52,7 @@ private:
     void restoreInterface();
     void showPanel(Panel *panel);
     void onDeviceSelected(const QString &id, const QString &name);
+    void handleAudioDeviceSelected(const QString &id, const QString &name);
     void openDeviceProperties(const QString &devicePath, const QString &name);
     void openOptions();
     void startCapture();
@@ -57,6 +60,7 @@ private:
     void handleCaptureError(const QString &message);
     void updateRecordingBackendInfo();
     void updateStorageInfo();
+    void checkInterruptedRecordings();
     void addTextLayer();
     void addImageLayer();
     void addClockLayer();
@@ -87,6 +91,7 @@ private:
     QString m_activeDeviceId;
     int m_captureRetries = 0;
     bool m_cameraMuted = false;
+    bool m_stoppingCapture = false;
     bool m_closing = false;
 
     QLabel *m_statusState = nullptr;
@@ -95,6 +100,9 @@ private:
 
     QTimer *m_storageTimer = nullptr;
     QTimer *m_cpuTimer = nullptr;
+    QTimer *m_volumeSaveTimer = nullptr;
+    QProgressDialog *m_finishDialog = nullptr;
+    QMediaDevices *m_mediaDevices = nullptr;
     CpuUsageMonitor m_cpuMonitor;
     qint64 m_storageMeasuredBytes = 0;
     qint64 m_storageMeasuredMs = 0;

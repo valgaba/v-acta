@@ -394,6 +394,12 @@ QLabel#SectionHint {
     border: none;
 }
 
+/* Marco de la entrada de audio: mismo borde y fondo que la lista de camaras. */
+QFrame#DeviceFrame {
+    background-color: #181e2c;
+    border: 1px solid #333b4f;
+}
+
 QListWidget#DeviceList {
     background-color: #181e2c;
     border: 1px solid #333b4f;

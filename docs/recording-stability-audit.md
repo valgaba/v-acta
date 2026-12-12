@@ -160,6 +160,37 @@ Corregido:
 Antes de emitir `stopped`, se comprueba que el archivo final existe y no está
 vacío. Esto no sustituye a FFprobe ni a una reproducción completa.
 
+### 11. Mezcla final de audio y vídeo
+
+Un fallo al unir el audio con el vídeo dejaba al usuario sin archivo utilizable
+después de una sesión de 30 minutos o más. La mezcla se ha convertido en un
+proceso con alternativas:
+
+1. **Mezcla con ajuste de audio**: desplazamiento (`-itsoffset`/`-ss`) y
+   corrección de reloj (`atempo`), vídeo copiado sin recodificar.
+2. **Reempaquetado simple**: sin desplazamiento ni filtros, el camino con menos
+   dependencias de FFmpeg. Se reintenta tras una pausa breve porque el antivirus
+   o el indexador de Windows pueden mantener bloqueado el archivo recién creado.
+3. **Entrega sin audio**: si ninguna mezcla funciona, el vídeo temporal se mueve
+   al archivo final (sin recodificar) y el WAV se conserva junto a él. La ventana
+   avisa de la situación y de dónde queda el audio.
+
+Además:
+
+- la mezcla se escribe en `<archivo>.part` y solo se renombra si FFmpeg termina
+  correctamente, de modo que nunca queda un archivo final truncado;
+- se registra en el `.log` la orden completa de cada intento, el código de
+  salida, el tiempo empleado, el tamaño obtenido y el `stderr` de FFmpeg;
+- el tiempo máximo de espera se calcula a partir de la duración del vídeo, no es
+  un valor fijo;
+- FFmpeg se ejecuta con `-nostdin` y sin entrada estándar, para que no pueda
+  quedarse esperando órdenes del teclado;
+- la espera del cierre y de la mezcla procesa eventos: la ventana sigue
+  respondiendo y muestra un aviso modal de "finalizando", en lugar de aparecer
+  bloqueada durante minutos;
+- si todo falla se conservan los temporales y se escribe
+  `<nombre>.recuperar.cmd`, un script que repite la mezcla con esas dos rutas.
+
 ## Riesgos que siguen abiertos
 
 ### A. Cierre forzado o caída de la aplicación
@@ -225,3 +256,65 @@ Una prueba no se considerará superada solo porque el archivo exista. Debe:
 - no tener errores en FFprobe/FFmpeg;
 - mantener RAM y CPU sin crecimiento continuo;
 - conservar el archivo tras el cierre normal.
+
+## Comparación con OBS Studio
+
+| Aspecto | OBS Studio | V-ACTA tras esta auditoría |
+|---|---|---|
+| Contenedor en caliente | MKV por defecto; MP4 fragmentado o híbrido como alternativa | MKV con clusters de 1 s; el formato final se obtiene al cerrar |
+| Mezcla | En streaming: el muxer recibe vídeo y audio desde el primer fotograma | Diferida: vídeo en MKV y audio en WAV; se unen al cerrar copiando el vídeo |
+| Sincronía | Reloj monotónico y offsets fijados con el primer paquete de cada flujo | Reloj monotónico de Qt; offset por primer bloque de audio y corrección de deriva con `atempo` |
+| Búferes | Interleaver acotado y backpressure real hacia el encoder | Cola de FFmpeg acotada a 128 MB con parada segura; audio en hilo aparte |
+| Errores | Códigos explícitos (`ENCODE_ERROR`, `NO_SPACE`...) y `last_error` | Comprobaciones propias y aviso modal; el archivo queda marcado como incompleto |
+| Cierre inesperado | MKV reproducible; remux manual desde el menú | MKV + WAV recuperables; la aplicación ofrece recuperarlos al arrancar |
+| Vigilancia | No hay watchdog dedicado | Comprobación cada segundo de fotogramas, muestras de audio y proceso FFmpeg |
+| Audio ausente | El interleaver espera audio y vídeo; puede quedarse sin emitir | La grabación no se confirma hasta recibir la primera muestra; si el audio falla, se detiene |
+
+La diferencia principal es que OBS muxea en streaming y V-ACTA mezcla al final.
+Cambiar a streaming exigiría alimentar audio y vídeo al mismo proceso por dos
+tuberías (una de ellas, nombrada en Windows). Se ha descartado por ahora para no
+introducir una dependencia frágil: el coste actual es una copia adicional del
+vídeo al cerrar y una ventana de pérdida que la recuperación cubre.
+
+## Cambios de esta auditoría
+
+1. **Contenedor de trabajo Matroska** con `-cluster_time_limit 1000` y
+   `-cluster_size_limit 1000000`. Sin esos límites, FFmpeg acumulaba el cluster
+   y una caída dejaba el archivo con solo la cabecera (comprobado).
+2. **Mezcla con formato explícito**: el archivo se escribe como `<destino>.part`
+   y FFmpeg no podía deducir el contenedor; ahora se pasa `-f mp4|mov|matroska|avi`.
+   Sin este arreglo toda grabación se entregaba sin audio.
+3. **WAV con cabecera actualizada cada segundo**, para que el audio siga siendo
+   legible si el proceso muere.
+4. **Puerta de inicio de audio**: `start()` no emite `started()` hasta recibir la
+   primera muestra; si no llega en 4 s, aborta con error.
+5. **Vigilancia en ejecución** cada segundo: el proceso FFmpeg debe seguir vivo,
+   los fotogramas deben avanzar y el audio debe crecer. Si algo se detiene, se
+   cierra la grabación con un motivo y se marca como incompleta.
+6. **Fallo de cámara o de captura**: la grabación se detiene en lugar de seguir
+   con el último fotograma o con el cartel «Sin señal».
+7. **Fallo del codificador**: el MKV parcial se intenta cerrar igualmente, con el
+   audio disponible, en lugar de darlo todo por perdido.
+8. **Verificación estricta**: duración, pista de audio y archivo legible; si algo
+   no cuadra, el diálogo final avisa de que la grabación está incompleta.
+9. **Recuperación al arrancar**: se detectan parejas `.*_video.mkv` +
+   `.*_audio.wav` sin archivo final y se ofrecen para unirlas sin recodificar.
+10. **Detección de audio silencioso**: se registra el pico de toda la sesión; a
+    partir de 10 s se avisa si el pico no supera −50 dBFS y, al cerrar, la
+    grabación se marca incompleta si está por debajo de −60 dBFS. El pico se
+    anota en cada línea del registro (`audio_peak`).
+
+## Pruebas automáticas ejecutadas
+
+Se compilaron dos ejecutables de prueba independientes del proyecto principal:
+
+- `tools/recording-selftest`: 20 comprobaciones. Codificación completa y cierre;
+  corte brusco del codificador y remux del MKV resultante; audio real del sistema
+  (4 s), cabecera WAV, copia del WAV a mitad de grabación y recuperación de una
+  sesión interrumpida con audio. Resultado: **20/20**.
+- `tools/recording-e2e`: 23 comprobaciones con el `RecordingController` real y la
+  composición de V-ACTA (Qt *offscreen*): grabación de 12 s con micrófono real,
+  pausa de 2 s (8 s efectivos), caída provocada de FFmpeg durante la grabación y
+  entrada de audio inexistente. Resultado: **23/23**.
+
+Quedan sin ejecutar las pruebas con cámara real y las de 3 y 6 horas.

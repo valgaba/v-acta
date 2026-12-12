@@ -10,6 +10,7 @@
 
 class QAudioSource;
 class QIODevice;
+class QTimer;
 
 /* Entrada de audio persistente.
 
@@ -17,7 +18,10 @@ class QIODevice;
    - monitorizacion: la fuente esta abierta y entrega niveles al vumetro;
    - grabacion: ademas se escribe el PCM a un WAV.
    La monitorizacion sigue activa al detener o pausar la grabacion, de modo que
-   el vumetro nunca se queda parado si hay una entrada seleccionada. */
+   el vumetro nunca se queda parado si hay una entrada seleccionada.
+
+   Durante la grabacion la cabecera del WAV se actualiza cada segundo para que
+   el archivo siga siendo valido si la aplicacion se interrumpe. */
 
 class AudioRecorder : public QObject
 {
@@ -55,6 +59,7 @@ signals:
 private:
     void readData();
     void writeHeader();
+    void updateHeaderSizes();
     void finalize();
     void applyVolume(QByteArray &data) const;
 
@@ -62,6 +67,7 @@ private:
     QIODevice *m_io = nullptr;
     QFile m_file;
     QAudioFormat m_format;
+    QTimer *m_headerTimer = nullptr;
     std::atomic<qint64> m_dataBytes{0};
     int m_volume = 100;
     bool m_monitoring = false;

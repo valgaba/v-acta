@@ -6,11 +6,14 @@
 
 class Button;
 class QLabel;
+class QSlider;
 class QTimer;
 class VuMeter;
 
 /* Controles de grabacion: REC, pausa, detener, tiempo y datos del dispositivo.
-   Los botones solo se habilitan cuando la captura esta disponible. */
+   Bajo el vumetro esta el volumen de entrada; el resto de la barra muestra la
+   salida, el almacenamiento y la CPU. La entrada de audio se elige en el panel
+   de dispositivos. */
 
 class RecordingPanel : public Panel
 {
@@ -33,11 +36,13 @@ public:
     void resetLevels();
     void setStorageInfo(const StorageInfo &info);
     void setCpuUsage(double percent);
+    void setAudioVolume(int volume);
 
 signals:
     void recordRequested();
     void pauseRequested();
     void stopRequested();
+    void audioVolumeChanged(int volume);
 
 private:
     void updateControls();
@@ -55,6 +60,7 @@ private:
     QLabel *m_storageTime = nullptr;
     QLabel *m_cpu = nullptr;
     VuMeter *m_vuMeter = nullptr;
+    QSlider *m_volume = nullptr;
     QTimer *m_blinkTimer = nullptr;
     bool m_captureAvailable = false;
     bool m_recording = false;
